@@ -1,0 +1,4 @@
+interface:
+  display_name: "unmake-web (by Pranav)"
+  short_description: "Decompile any live website or interactive UI component into verified clean-room code — zero API keys, Design IR, WebGL/CDP forensics, and symbolic + pixel diffing."
+  default_prompt: "Use $unmake-web to reverse engineer this URL into verified, responsive, interactive code."

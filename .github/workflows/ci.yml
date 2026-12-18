@@ -1,0 +1,23 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install script dependencies
+        run: npm run setup
+      - name: Install Playwright Chromium
+        run: npx --prefix skills/unmake-web/scripts playwright-core install --with-deps chromium
+      - name: Run doctor & end-to-end test suite
+        run: |
+          npm run doctor
+          npm test

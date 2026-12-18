@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Unmake Fixture — Intentionally Flawed Build</title>
+  <style>
+    :root {
+      --bg: #09090b;
+      --surface: #141418;
+      --border: rgba(255, 255, 255, 0.1);
+      --text: #fafafa;
+      --muted: #a1a1aa;
+      --accent: #3b82f6;
+      --radius-lg: 16px;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      line-height: 1.5;
+    }
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      height: 64px;
+      padding: 0 48px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      background: rgba(9, 9, 11, 0.72);
+      border-bottom: 1px solid var(--border);
+    }
+    .nav-btn {
+      padding: 8px 16px;
+      border-radius: 9999px;
+      background: var(--accent);
+      color: #ffffff;
+      border: none;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    section { padding: 80px 48px; max-width: 1200px; margin: 0 auto; }
+    /* INTENTIONAL BUG 1: Hero is +40px taller AND h1 font-size is 44px instead of 56px! */
+    #hero {
+      min-height: 500px;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      gap: 20px;
+    }
+    #hero h1 {
+      font-size: 44px;
+      line-height: 50px;
+      font-weight: 700;
+      letter-spacing: 0px;
+    }
+    #hero p { font-size: 18px; line-height: 28px; color: var(--muted); max-width: 640px; }
+
+    .bento-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 24px;
+      margin-top: 32px;
+    }
+    /* INTENTIONAL BUG 2: Missing box-shadow on feature cards */
+    .feature-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 28px;
+    }
+    .feature-card h3 { font-size: 20px; line-height: 28px; margin-bottom: 8px; }
+    .feature-card p { font-size: 15px; color: var(--muted); }
+
+    .tab-strip { display: flex; gap: 12px; margin: 24px 0 16px; }
+    .tab-btn {
+      padding: 10px 18px;
+      border-radius: 10px;
+      background: #18181b;
+      color: var(--muted);
+      border: 1px solid var(--border);
+      cursor: pointer;
+      font-size: 14px;
+      font-weight: 500;
+    }
+    .tab-btn.is-active { background: var(--accent); color: #fff; border-color: var(--accent); }
+    .tab-panel {
+      padding: 24px;
+      border-radius: 12px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      min-height: 88px;
+    }
+    #scrub-banner {
+      padding: 40px;
+      border-radius: 16px;
+      background: linear-gradient(135deg, #172554, #1e1b4b);
+      margin-top: 24px;
+    }
+    /* Section 3 is PIXEL-IDENTICAL to reference — tests section-aligned diff immunity to hero shift! */
+    #shader-canvas {
+      display: block;
+      width: 100%;
+      height: 240px;
+      border-radius: 16px;
+      border: 1px solid var(--border);
+    }
+    details {
+      margin-top: 16px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px 20px;
+    }
+    summary { cursor: pointer; font-weight: 600; }
+    details p { margin-top: 10px; color: var(--muted); }
+    footer { padding: 48px; border-top: 1px solid var(--border); text-align: center; color: var(--muted); }
+  </style>
+</head>
+<body>
+  <header id="site-header">
+    <div style="display:flex;align-items:center;gap:10px;font-weight:700">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-label="Unmake mark">
+        <rect x="3" y="3" width="18" height="18" rx="5" stroke="#3b82f6" stroke-width="2.2" />
+        <circle cx="12" cy="12" r="4" fill="#3b82f6" />
+      </svg>
+      <span>Unmake</span>
+    </div>
+    <button class="nav-btn" id="cta-btn" type="button">Get Started</button>
+  </header>
+
+  <main>
+    <section id="hero">
+      <h1>Build at lightspeed</h1>
+      <p>Decompile any live interface into clean geometry, exact design tokens, kinematics, and shaders.</p>
+      <div id="scrub-banner">
+        <strong>Scroll-scrubbed surface</strong> — translates smoothly with document scroll progress.
+      </div>
+    </section>
+
+    <section id="features">
+      <h2 style="font-size:32px;line-height:38px;letter-spacing:-0.6px">Interactive Surface Craft</h2>
+      <div class="bento-grid">
+        <article class="feature-card" id="tilt-card">
+          <h3>Pointer Tilt Card</h3>
+          <p>Tracks pointer coordinates into CSS custom properties and 3D perspective tilt.</p>
+        </article>
+        <article class="feature-card">
+          <h3>Symbolic Diff Engine</h3>
+          <p>Compares computed CSS geometry and typography alongside pixel heatmaps.</p>
+        </article>
+        <article class="feature-card">
+          <h3>Zero API Lock-In</h3>
+          <p>Runs locally with Playwright and Chrome DevTools Protocol out of the box.</p>
+        </article>
+      </div>
+      <!-- INTENTIONAL BUG 3: Tabs are static / unwired -->
+      <div class="tab-strip" id="mode-tabs">
+        <button class="tab-btn is-active" type="button">Design IR</button>
+        <button class="tab-btn" type="button">WebGL Hook</button>
+        <button class="tab-btn" type="button">CDP Slicer</button>
+      </div>
+      <div class="tab-panel" id="mode-panel">
+        Extracts exact computed layout boxes, font scales, and responsive diffs across viewports.
+      </div>
+      <details>
+        <summary>Does unmake-web require external API keys?</summary>
+        <p>No. Everything runs 100% locally via Playwright and Chromium.</p>
+      </details>
+    </section>
+
+    <section id="shader-section">
+      <h2 style="font-size:28px;line-height:34px;margin-bottom:20px">Live WebGL Shader Surface</h2>
+      <canvas id="shader-canvas" width="900" height="240"></canvas>
+    </section>
+  </main>
+
+  <footer>Unmake Web Fixture — Pranav (@pranavk429)</footer>
+
+  <script>
+    const canvas = document.getElementById('shader-canvas');
+    const gl = canvas.getContext('webgl');
+    if (gl) {
+      const vertSrc = `attribute vec2 aPos; varying vec2 vUv; void main() { vUv = aPos * 0.5 + 0.5; gl_Position = vec4(aPos, 0.0, 1.0); }`;
+      const fragSrc = `precision mediump float; uniform float uTime; uniform vec2 uMouse; varying vec2 vUv; void main() { float wave = 0.5 + 0.5 * sin(vUv.x * 8.0 + uTime + uMouse.x * 3.0); vec3 col = mix(vec3(0.06, 0.09, 0.18), vec3(0.23, 0.51, 0.96), wave * vUv.y); gl_FragColor = vec4(col, 1.0); }`;
+      const compile = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); return s; };
+      const prog = gl.createProgram();
+      gl.attachShader(prog, compile(gl.VERTEX_SHADER, vertSrc));
+      gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, fragSrc));
+      gl.linkProgram(prog);
+      gl.useProgram(prog);
+      const buf = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+      const loc = gl.getAttribLocation(prog, 'aPos');
+      gl.enableVertexAttribArray(loc);
+      gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+      gl.clearColor(0.035, 0.035, 0.043, 1.0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.uniform1f(gl.getUniformLocation(prog, 'uTime'), 0.0);
+      gl.uniform2f(gl.getUniformLocation(prog, 'uMouse'), 0.5, 0.5);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    }
+  </script>
+</body>
+</html>

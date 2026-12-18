@@ -1,0 +1,27 @@
+{
+  "name": "unmake-web-scripts",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Local Playwright + CDP decompiler, kinematics probe, WebGL/event forensics, symbolic + pixel comparator, and anti-context-rot inspect CLI for unmake-web.",
+  "author": "Pranav (@pranavk429)",
+  "license": "MIT",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "doctor": "node doctor.mjs",
+    "capture": "node capture.mjs",
+    "forensics": "node forensics.mjs",
+    "probe": "node probe.mjs",
+    "snapshot": "node snapshot.mjs",
+    "compare": "node compare.mjs",
+    "inspect": "node inspect.mjs",
+    "test": "node test/run-tests.mjs"
+  },
+  "dependencies": {
+    "pixelmatch": "^7.1.0",
+    "playwright-core": "^1.50.0",
+    "sharp": "^0.34.0"
+  }
+}

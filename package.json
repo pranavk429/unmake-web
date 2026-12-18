@@ -1,0 +1,21 @@
+{
+  "name": "unmake-web",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Decompile any live website or interactive UI component into verified, clean-room code — zero API keys, vision-optional Design IR, WebGL/CDP forensics, and symbolic + pixel diffing.",
+  "author": "Pranav (@pranavk429)",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/pranavk429/unmake-web.git"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "setup": "npm install --prefix skills/unmake-web/scripts",
+    "doctor": "node skills/unmake-web/scripts/doctor.mjs",
+    "test": "node skills/unmake-web/scripts/test/run-tests.mjs"
+  }
+}
