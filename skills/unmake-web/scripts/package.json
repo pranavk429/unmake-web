@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Local Playwright + CDP decompiler, kinematics probe, WebGL/event forensics, symbolic + pixel comparator, and anti-context-rot inspect CLI for unmake-web.",
+  "description": "Playwright and CDP capture, forensics, motion probing, and diff scripts for unmake-web.",
   "author": "Pranav (@pranavk429)",
   "license": "MIT",
   "engines": {

@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Decompile any live website or interactive UI component into verified, clean-room code — zero API keys, vision-optional Design IR, WebGL/CDP forensics, and symbolic + pixel diffing.",
+  "description": "Agent skill for recreating live public websites and standalone UI components using Playwright, CDP, computed-style blueprints, and pixel diffs.",
   "author": "Pranav (@pranavk429)",
   "license": "MIT",
   "repository": {
