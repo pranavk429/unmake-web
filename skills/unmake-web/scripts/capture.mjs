@@ -1,10 +1,9 @@
 #!/usr/bin/env node
-// Local Playwright + CDP Capture & Design-IR Extractor for unmake-web (by Pranav / @pranavk429).
-// Zero API keys. Captures full-page screenshots, tiles, computed DOM/CSSOM blueprint,
-// design tokens, responsive diffs, clean copy, inline SVGs, images, and network manifest.
+// Local Playwright + CDP Full-Site & Component Capture, Design-IR & Component Architecture
+// Extractor for unmake-web v2.0 (by Pranav / @pranavk429). Zero API keys.
 import { createHash } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
-import { basename, extname, join } from 'node:path';
+import { basename, dirname, extname, join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { launchBrowser } from './lib/browser.mjs';
 import {
@@ -19,6 +18,7 @@ import {
   writeJson,
 } from './lib/common.mjs';
 import { captureFullPageBanded, sliceIntoTiles } from './lib/image.mjs';
+import { buildIrFromCandidate } from './lib/ir.mjs';
 import {
   browserExtractBlueprint,
   computeResponsiveDiff,
@@ -27,7 +27,7 @@ import {
 
 const HELP = `Usage: node capture.mjs <url> [options]
 
-unmake-web local Playwright + CDP capture & Design-IR decompiler (by Pranav / @pranavk429).
+unmake-web v2.0 local Playwright + CDP capture, Design-IR, Component Catalog & Component IR drafter.
 Zero external API keys required.
 
 Options:
@@ -85,6 +85,7 @@ if (values.theme && !['light', 'dark'].includes(values.theme)) {
 }
 const maxAssets = toInt(values['max-assets'], '--max-assets', 0, 400);
 const outDir = values.out;
+const wreRoot = basename(outDir) === 'reference' ? dirname(outDir) : outDir;
 const MAX_ASSET_BYTES = 15 * 1024 * 1024;
 const allowPrivate = values['allow-private-assets'] || isPrivateHost(target.hostname);
 
@@ -155,7 +156,7 @@ async function downloadImage(item, index, assetsDir) {
       if (!['http:', 'https:'].includes(url.protocol)) return { ...record, error: 'unsupported scheme' };
       if (!allowPrivate && isPrivateHost(url.hostname)) return { ...record, error: 'private host skipped' };
       const resp = await fetch(url, {
-        headers: { 'User-Agent': 'Mozilla/5.0 (compatible; unmake-web/1.0)', Referer: target.origin },
+        headers: { 'User-Agent': 'Mozilla/5.0 (compatible; unmake-web/2.0)', Referer: target.origin },
         signal: AbortSignal.timeout(25000),
       });
       if (!resp.ok) return { ...record, error: `HTTP ${resp.status}` };
@@ -193,6 +194,7 @@ const browser = await launchBrowser();
 
 const manifest = {
   tool: 'unmake-web',
+  version: '2.0',
   author: 'Pranav (@pranavk429)',
   sourceUrl: target.href,
   finalUrl: null,
@@ -208,6 +210,7 @@ const manifest = {
 
 const blueprintsByViewport = {};
 let primaryEvidenceCaptured = false;
+const componentCrops = new Map(); // slug -> relative ref image path
 
 try {
   for (const viewport of viewports) {
@@ -227,9 +230,7 @@ try {
           status: resp.status(),
           contentType: (resp.headers()['content-type'] || '').split(';')[0],
         });
-      } catch {
-        // Ignore transient responses on close.
-      }
+      } catch {}
     });
 
     process.stdout.write(`- ${viewport.name} (${viewport.width}x${viewport.height}) ... `);
@@ -256,7 +257,7 @@ try {
     await page.evaluate(() => document.fonts.ready).catch(() => {});
     manifest.finalUrl ??= page.url();
 
-    // Extract Design IR blueprint for this viewport.
+    // Extract Design IR + Component Architecture Catalog for this viewport.
     const blueprint = await page.evaluate(browserExtractBlueprint, {
       selector: values.selector ?? null,
     });
@@ -305,12 +306,46 @@ try {
       manifest.warnings.push(`${viewport.name}: original page has ${blueprint.page.horizontalOverflowPx}px horizontal overflow`);
     }
 
-    // Collect copy, metadata, images, inline SVGs, and network manifest on first viewport.
+    // Collect copy, metadata, images, inline SVGs, SVG <filter>s, component crops, and network log on primary viewport.
     if (!primaryEvidenceCaptured) {
       primaryEvidenceCaptured = true;
+
+      // Capture exact reference PNG crops for optical/shader/3D sub-components so autotune.mjs can solve them!
+      const opticalCandidates = (blueprint.componentCatalog || [])
+        .filter((c) => c.pipeline === 'ir-autotune-emit')
+        .slice(0, 6);
+      if (opticalCandidates.length > 0) {
+        const compImgDir = join(outDir, 'components');
+        await mkdir(compImgDir, { recursive: true });
+        for (const cand of opticalCandidates) {
+          try {
+            const loc = page.locator(cand.selector).first();
+            await loc.scrollIntoViewIfNeeded().catch(() => {});
+            await sleep(100);
+            const buf = await loc.screenshot({ type: 'png', animations: 'disabled', caret: 'hide' });
+            const relFile = `components/${cand.slug}.png`;
+            await writeFile(join(outDir, relFile), buf);
+            componentCrops.set(cand.slug, join(outDir, relFile));
+            cand.refImage = join(outDir, relFile);
+          } catch {}
+        }
+        await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' })).catch(() => {});
+      }
+
+      // Export full SVG <filter> chains when present.
+      if ((blueprint.svgFilters || []).length > 0) {
+        const fltDir = join(outDir, 'svg-filters');
+        await mkdir(fltDir, { recursive: true });
+        for (let i = 0; i < blueprint.svgFilters.length; i += 1) {
+          const flt = blueprint.svgFilters[i];
+          const fname = `filter-${String(i + 1).padStart(2, '0')}-${slugify(flt.id || 'svg', 24)}.svg`;
+          await writeFile(join(fltDir, fname), `<svg xmlns="http://www.w3.org/2000/svg"><defs>\n${flt.outerHTML}\n</defs></svg>\n`, 'utf8');
+          flt.file = `svg-filters/${fname}`;
+        }
+      }
+
       const evidence = await page.evaluate((sel) => {
         const root = sel ? document.querySelector(sel) || document.body : document.body;
-        // Structured Markdown copy
         const lines = [];
         const walkCopy = (node) => {
           for (const el of node.children) {
@@ -331,7 +366,6 @@ try {
         };
         walkCopy(root);
 
-        // Metadata
         const meta = (name) =>
           document.querySelector(`meta[name="${name}"], meta[property="${name}"]`)?.getAttribute('content') || null;
         const metadata = {
@@ -344,7 +378,6 @@ try {
           lang: document.documentElement.lang || null,
         };
 
-        // Images (img + CSS background url(...))
         const seenUrl = new Set();
         const images = [];
         for (const img of root.querySelectorAll('img')) {
@@ -362,7 +395,6 @@ try {
           });
         }
 
-        // Inline SVGs
         const svgs = [];
         for (const svg of root.querySelectorAll('svg')) {
           const r = svg.getBoundingClientRect();
@@ -392,7 +424,6 @@ try {
         } else {
           await writeJson(join(outDir, 'images.json'), evidence.images);
         }
-        // Deduplicate & save inline SVGs
         const svgDir = join(outDir, 'svgs');
         await mkdir(svgDir, { recursive: true });
         const seenSvg = new Set();
@@ -415,7 +446,7 @@ try {
   await browser.close();
 }
 
-// Compute Design Tokens + Responsive Diff + Track Routing
+// Compute Design Tokens + Responsive Diff + Component Architecture Catalog + Initial Component IRs
 const primaryBp = blueprintsByViewport.desktop || Object.values(blueprintsByViewport)[0];
 const tokens = extractTokensFromBlueprint(primaryBp);
 await writeJson(join(outDir, 'tokens.json'), tokens);
@@ -425,23 +456,68 @@ if (blueprintsByViewport.desktop && blueprintsByViewport.mobile) {
   await writeJson(join(outDir, 'responsive-diff.json'), responsiveDiff);
 }
 
+const catalog = primaryBp.componentCatalog || [];
+await writeJson(join(outDir, 'components.json'), catalog);
+
+// Auto-draft Component IR v2.0 files for every optical/shader/3D component discovered (and isolated --selector target)
+const irEntries = [];
+const irDir = join(wreRoot, 'components');
+const irCandidates = catalog.filter((c) => c.pipeline === 'ir-autotune-emit').slice(0, 6);
+if (irCandidates.length > 0) {
+  await mkdir(irDir, { recursive: true });
+  for (const cand of irCandidates) {
+    const ir = buildIrFromCandidate({
+      candidate: { ...cand, svgFilters: primaryBp.svgFilters || [] },
+      url: manifest.finalUrl || target.href,
+      tokens,
+      refImage: componentCrops.get(cand.slug) || (values.selector ? join(outDir, 'desktop.png') : null),
+    });
+    const irFile = join(irDir, `${ir.slug}.ir.json`);
+    await writeJson(irFile, ir);
+    irEntries.push({
+      slug: ir.slug,
+      name: ir.name,
+      archetype: ir.archetype,
+      sectionIndex: ir.source.sectionIndex,
+      selector: ir.source.selector,
+      mountMode: ir.source.mountMode,
+      irFile: `${ir.slug}.ir.json`,
+      refImage: ir.source.refImage,
+    });
+  }
+  await writeJson(join(irDir, 'index.json'), {
+    sourceUrl: manifest.finalUrl || target.href,
+    generatedAt: new Date().toISOString(),
+    components: irEntries,
+  });
+}
+
 const totalCanvases = primaryBp.sections.reduce((s, sec) => s + sec.techFlags.canvasCount, 0);
 const hasWebGL = primaryBp.sections.some((sec) => sec.techFlags.hasWebGL);
+const hasOptical = primaryBp.sections.some((sec) => sec.techFlags.hasOptical);
 const totalVideos = primaryBp.sections.reduce((s, sec) => s + sec.techFlags.videoCount, 0);
 const totalInteractive = primaryBp.sections.reduce((s, sec) => s + sec.techFlags.interactiveCount, 0);
+const repeatedUiCount = catalog.filter((c) => c.kind === 'repeated-ui').length;
+const opticalCompCount = irEntries.length;
 
 manifest.techSummary = {
   sections: primaryBp.sections.length,
   canvases: totalCanvases,
   hasWebGL,
+  hasOptical,
   videos: totalVideos,
   interactiveElements: totalInteractive,
   fontsLoaded: primaryBp.fonts.length,
   cssVariables: Object.keys(primaryBp.cssVariables).length,
+  cssKeyframes: (primaryBp.cssKeyframes || []).length,
+  cssProperties: (primaryBp.cssProperties || []).length,
+  svgFilters: (primaryBp.svgFilters || []).length,
+  opticalComponents: opticalCompCount,
+  repeatedUiComponents: repeatedUiCount,
 };
 manifest.detectedTrack = values.selector
   ? 'component'
-  : hasWebGL || totalCanvases > 0
+  : hasWebGL || totalCanvases > 0 || opticalCompCount > 0
     ? primaryBp.sections.length <= 2
       ? 'interactive-graphics'
       : 'hybrid'
@@ -452,8 +528,11 @@ await writeJson(join(outDir, 'manifest.json'), manifest);
 // Compact executive summary (<=20 lines — zero context rot).
 console.log(`\nCaptured ${manifest.finalUrl} -> ${outDir}`);
 console.log(`Mode: ${manifest.mode} | Track: ${manifest.detectedTrack} | Sections: ${primaryBp.sections.length}`);
-console.log(`Tech: canvases=${totalCanvases}, webgl=${hasWebGL}, videos=${totalVideos}, interactive=${totalInteractive}, fonts=${primaryBp.fonts.length}, cssVars=${Object.keys(primaryBp.cssVariables).length}`);
+console.log(`Tech: canvases=${totalCanvases}, webgl=${hasWebGL}, opticalComponents=${opticalCompCount}, repeatedUI=${repeatedUiCount}, svgFilters=${manifest.techSummary.svgFilters}, keyframes=${manifest.techSummary.cssKeyframes}, fonts=${primaryBp.fonts.length}`);
+if (irEntries.length > 0) {
+  console.log(`Drafted ${irEntries.length} Component IR(s) in ${irDir}/: ${irEntries.map((e) => `${e.name}[${e.archetype}]`).join(', ')}`);
+}
 if (manifest.warnings.length) {
   for (const w of manifest.warnings) console.log(`warning: ${w}`);
 }
-console.log(`Next: node inspect.mjs summary${hasWebGL || totalCanvases > 0 || values.selector ? ' && node forensics.mjs "' + target.href + '"' : ''}`);
+console.log(`Next: node inspect.mjs summary && node inspect.mjs components${hasWebGL || totalCanvases > 0 || hasOptical || values.selector ? ' && node forensics.mjs "' + target.href + '"' : ''}`);

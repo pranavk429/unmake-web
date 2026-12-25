@@ -1,9 +1,9 @@
 {
   "name": "unmake-web-scripts",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
-  "description": "Playwright and CDP capture, forensics, motion probing, and diff scripts for unmake-web.",
+  "description": "Playwright and CDP full-site & component inverse-graphics compiler, forensics, GPU autotune, multi-target emit, motion probing, and dual diff scripts for unmake-web v2.0.",
   "author": "Pranav (@pranavk429)",
   "license": "MIT",
   "engines": {
@@ -13,11 +13,13 @@
     "doctor": "node doctor.mjs",
     "capture": "node capture.mjs",
     "forensics": "node forensics.mjs",
+    "autotune": "node autotune.mjs",
+    "emit": "node emit.mjs",
     "probe": "node probe.mjs",
     "snapshot": "node snapshot.mjs",
     "compare": "node compare.mjs",
     "inspect": "node inspect.mjs",
-    "test": "node test/run-tests.mjs"
+    "test": "node test/run-tests.mjs && node test/v2-unit.test.mjs"
   },
   "dependencies": {
     "pixelmatch": "^7.1.0",

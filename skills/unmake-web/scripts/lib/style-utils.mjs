@@ -1,4 +1,5 @@
-// Design-IR token extraction, CSS normalization, and responsive/build diff helpers.
+// Design-IR token extraction, CSS @keyframes/@property, SVG filters,
+// Component Architecture Catalog, and responsive/build diff helpers for unmake-web v2.0.
 
 export function rgbToHex(color) {
   if (!color || color === 'transparent' || color === 'rgba(0, 0, 0, 0)') return null;
@@ -35,6 +36,8 @@ export function extractTokensFromBlueprint(blueprint) {
   const radiusCounts = new Map();
   const typeStyles = new Map();
   const gapCounts = new Map();
+  const filters = new Set();
+  const backdropFilters = new Set();
 
   const bump = (map, value) => {
     if (!value || value === 'none' || value === '0px' || value === 'normal') return;
@@ -44,6 +47,8 @@ export function extractTokensFromBlueprint(blueprint) {
   for (const section of blueprint.sections ?? []) {
     const s = section.styles ?? {};
     bump(bgCounts, rgbToHex(s.backgroundColor));
+    if (s.filter) filters.add(s.filter);
+    if (s.backdropFilter) backdropFilters.add(s.backdropFilter);
     for (const el of section.elements ?? []) {
       const st = el.styles ?? {};
       bump(bgCounts, rgbToHex(st.backgroundColor));
@@ -54,6 +59,8 @@ export function extractTokensFromBlueprint(blueprint) {
       bump(shadowCounts, st.boxShadow);
       bump(radiusCounts, st.borderRadius);
       bump(gapCounts, st.gap);
+      if (st.filter) filters.add(st.filter);
+      if (st.backdropFilter) backdropFilters.add(st.backdropFilter);
       if (el.text && st.fontSize) {
         const key = `${el.role || el.tag}|${normalizeFontFamily(st.fontFamily)}|${st.fontSize}|${st.fontWeight}|${st.lineHeight}|${st.letterSpacing}`;
         const existing = typeStyles.get(key) ?? {
@@ -81,6 +88,8 @@ export function extractTokensFromBlueprint(blueprint) {
   return {
     pageBackground: rgbToHex(blueprint.page?.backgroundColor) || blueprint.page?.backgroundColor,
     cssVariables: blueprint.cssVariables ?? {},
+    cssKeyframes: blueprint.cssKeyframes ?? [],
+    cssProperties: blueprint.cssProperties ?? [],
     fontsLoaded: blueprint.fonts ?? [],
     palette: {
       backgrounds: top(bgCounts, 12),
@@ -93,6 +102,8 @@ export function extractTokensFromBlueprint(blueprint) {
     radii: top(radiusCounts, 8),
     shadows: top(shadowCounts, 8),
     gaps: top(gapCounts, 10),
+    filters: [...filters].slice(0, 10),
+    backdropFilters: [...backdropFilters].slice(0, 10),
   };
 }
 
@@ -121,7 +132,6 @@ export function computeResponsiveDiff(desktopBp, mobileBp) {
     checkProp('flexDirection', d.styles.flexDirection, m.styles.flexDirection);
     checkProp('gridTemplateColumns', d.styles.gridTemplateColumns, m.styles.gridTemplateColumns);
 
-    // Compare heading / primary element typography changes.
     const dHeading = d.elements.find((e) => /^h[1-3]$/.test(e.tag));
     const mHeading = m.elements.find((e) => /^h[1-3]$/.test(e.tag));
     if (dHeading && mHeading) {
@@ -129,7 +139,6 @@ export function computeResponsiveDiff(desktopBp, mobileBp) {
       checkProp(`${dHeading.tag}.lineHeight`, dHeading.styles.lineHeight, mHeading.styles.lineHeight);
     }
 
-    // Compare grid containers inside section.
     const dGrid = d.elements.find((e) => e.styles.display === 'grid' && e.styles.gridTemplateColumns !== 'none');
     const mGrid = m.elements.find((e) => e.styles.display === 'grid' && e.styles.gridTemplateColumns !== 'none');
     if (dGrid && mGrid) {
@@ -151,8 +160,9 @@ export function computeResponsiveDiff(desktopBp, mobileBp) {
 }
 
 /**
- * Shared browser-side Blueprint Extractor function (serialized into page.evaluate).
- * Extracts pruned sections, exact computed geometry, typography, surfaces, CSS vars, and tech flags.
+ * Shared browser-side Blueprint + Component Architecture Catalog Extractor (serialized into page.evaluate).
+ * Extracts pruned sections, exact computed geometry, typography, optical filters, CSS vars/@keyframes/@property,
+ * SVG <filter> chains, tech flags, and a Component Architecture Catalog (repeating UI + optical/shader + widgets).
  */
 export function browserExtractBlueprint({ selector = null, maxSections = 30, maxElementsPerSection = 60 } = {}) {
   const round1 = (v) => Math.round(v * 10) / 10;
@@ -162,6 +172,48 @@ export function browserExtractBlueprint({ selector = null, maxSections = 30, max
     if (st.display === 'none' || st.visibility === 'hidden' || Number(st.opacity) < 0.02) return false;
     const r = el.getBoundingClientRect();
     return r.width >= 2 && r.height >= 2;
+  };
+
+  const toPascal = (raw, fallback = 'UiComponent') => {
+    const cleaned = String(raw || '')
+      .replace(/[^A-Za-z0-9]+/g, ' ')
+      .trim()
+      .split(/\s+/)
+      .filter((w) => w && !/^(div|span|section|article|js|is|has|u|c|p|m|px|py|mt|mb|flex|grid|w|h)$/i.test(w))
+      .slice(0, 3)
+      .map((w) => w[0].toUpperCase() + w.slice(1))
+      .join('');
+    if (!cleaned) return fallback;
+    return /^[0-9]/.test(cleaned) ? `C${cleaned}` : cleaned;
+  };
+
+  const toSlug = (raw, fallback = 'component') =>
+    String(raw || '')
+      .replace(/([a-z0-9])([A-Z])/g, '$1-$2')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 36) || fallback;
+
+  const detectFrameworkName = (el) => {
+    try {
+      const keys = Object.keys(el);
+      const fiberKey = keys.find((k) => k.startsWith('__reactFiber$') || k.startsWith('__reactInternalInstance$'));
+      if (fiberKey) {
+        let cur = el[fiberKey];
+        for (let i = 0; i < 6 && cur; i += 1, cur = cur.return) {
+          const t = cur.type;
+          const name = typeof t === 'function' ? t.displayName || t.name : t?.displayName || t?.render?.name;
+          if (name && /^[A-Z][A-Za-z0-9_]{2,}$/.test(name) && !/^(Provider|Consumer|Context|Fragment|Suspense|Router|Layout)$/.test(name)) {
+            return name;
+          }
+        }
+      }
+      const vue = el.__vueParentComponent;
+      const vName = vue?.type?.name || vue?.type?.__name;
+      if (vName && /^[A-Z][A-Za-z0-9_]{2,}$/.test(vName)) return vName;
+    } catch {}
+    return null;
   };
 
   const selectorOf = (el) => {
@@ -198,6 +250,7 @@ export function browserExtractBlueprint({ selector = null, maxSections = 30, max
   const pickStyles = (el) => {
     const s = getComputedStyle(el);
     const bgImg = s.backgroundImage && s.backgroundImage !== 'none' ? s.backgroundImage.slice(0, 220) : 'none';
+    const bf = s.backdropFilter || s.webkitBackdropFilter;
     return {
       display: s.display,
       position: s.position,
@@ -218,8 +271,12 @@ export function browserExtractBlueprint({ selector = null, maxSections = 30, max
       borderTopColor: s.borderTopWidth !== '0px' ? s.borderTopColor : undefined,
       borderRadius: s.borderRadius !== '0px' ? s.borderRadius : undefined,
       boxShadow: s.boxShadow !== 'none' ? s.boxShadow : undefined,
-      backdropFilter: s.backdropFilter && s.backdropFilter !== 'none' ? s.backdropFilter : undefined,
+      filter: s.filter && s.filter !== 'none' ? s.filter : undefined,
+      backdropFilter: bf && bf !== 'none' ? bf : undefined,
+      clipPath: s.clipPath && s.clipPath !== 'none' ? s.clipPath : undefined,
       mixBlendMode: s.mixBlendMode !== 'normal' ? s.mixBlendMode : undefined,
+      transformStyle: s.transformStyle && s.transformStyle !== 'flat' ? s.transformStyle : undefined,
+      perspective: s.perspective && s.perspective !== 'none' ? s.perspective : undefined,
       opacity: s.opacity !== '1' ? s.opacity : undefined,
       fontFamily: s.fontFamily,
       fontSize: s.fontSize,
@@ -230,6 +287,8 @@ export function browserExtractBlueprint({ selector = null, maxSections = 30, max
       textAlign: s.textAlign,
       overflow: s.overflow !== 'visible' ? s.overflow : undefined,
       transform: s.transform !== 'none' ? s.transform : undefined,
+      transition: s.transitionDuration && s.transitionDuration !== '0s' ? `${s.transitionProperty} ${s.transitionDuration} ${s.transitionTimingFunction}` : undefined,
+      animation: s.animationName && s.animationName !== 'none' ? `${s.animationName} ${s.animationDuration} ${s.animationTimingFunction}` : undefined,
     };
   };
 
@@ -259,11 +318,36 @@ export function browserExtractBlueprint({ selector = null, maxSections = 30, max
 
   const fullText = (el) => (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
 
-  // Extract :root CSS custom properties.
+  // Extract :root CSS variables, @keyframes, and Houdini @property rules.
   const cssVariables = {};
+  const cssKeyframes = [];
+  const cssProperties = [];
   for (const sheet of document.styleSheets) {
     try {
       for (const rule of sheet.cssRules || []) {
+        if (rule.type === CSSRule.KEYFRAMES_RULE) {
+          if (cssKeyframes.length < 24) {
+            cssKeyframes.push({
+              name: rule.name,
+              stops: [...rule.cssRules].slice(0, 8).map((kf) => ({
+                keyText: kf.keyText,
+                cssText: kf.style.cssText.slice(0, 240),
+              })),
+            });
+          }
+          continue;
+        }
+        if (typeof CSSPropertyRule !== 'undefined' && rule instanceof CSSPropertyRule) {
+          if (cssProperties.length < 24) {
+            cssProperties.push({
+              name: rule.name,
+              syntax: rule.syntax,
+              initialValue: rule.initialValue,
+              inherits: rule.inherits,
+            });
+          }
+          continue;
+        }
         if (rule.selectorText === ':root' || rule.selectorText === 'html') {
           for (const prop of rule.style) {
             if (prop.startsWith('--')) {
@@ -273,9 +357,30 @@ export function browserExtractBlueprint({ selector = null, maxSections = 30, max
         }
       }
     } catch {
-      // Cross-origin stylesheets are skipped; computed styles still capture final values.
+      // Cross-origin stylesheets skipped; computed styles still capture final values.
     }
   }
+
+  // Extract all SVG <filter> chains in the document.
+  const svgFilters = [...document.querySelectorAll('filter')].map((f) => {
+    const primitives = [...f.children].map((child) => {
+      const attrs = {};
+      for (const a of [...child.attributes]) {
+        attrs[a.name] = a.value.length > 160 ? `${a.value.slice(0, 140)}...(${a.value.length} chars)` : a.value;
+      }
+      return { tag: child.tagName, attrs };
+    });
+    return {
+      id: f.id || null,
+      x: f.getAttribute('x'),
+      y: f.getAttribute('y'),
+      width: f.getAttribute('width'),
+      height: f.getAttribute('height'),
+      colorInterpolationFilters: f.getAttribute('color-interpolation-filters'),
+      primitives,
+      outerHTML: f.outerHTML.slice(0, 12000),
+    };
+  });
 
   // Pick top-level sections or isolated target selector.
   let sectionNodes = [];
@@ -298,7 +403,6 @@ export function browserExtractBlueprint({ selector = null, maxSections = 30, max
       });
 
     let root = main;
-    // Unwrap single-child framework shells (#__next > div > ...).
     for (let depth = 0; depth < 4; depth += 1) {
       const kids = childrenOf(root);
       if (kids.length === 1 && !['SECTION', 'ARTICLE', 'HEADER', 'FOOTER'].includes(kids[0].tagName)) {
@@ -312,7 +416,6 @@ export function browserExtractBlueprint({ selector = null, maxSections = 30, max
       topCandidates.push(footer);
     }
 
-    // Deduplicate & sort by document Y.
     const seen = new Set();
     sectionNodes = topCandidates
       .filter((el) => {
@@ -325,20 +428,48 @@ export function browserExtractBlueprint({ selector = null, maxSections = 30, max
   }
 
   const SIGNIFICANT =
-    'h1, h2, h3, h4, p, a, button, [role="button"], [role="tab"], [role="tablist"], nav, ul, ol, img, svg, video, canvas, iframe, input, form, article, [class*="card" i], [class*="grid" i], [class*="badge" i]';
+    'h1, h2, h3, h4, p, a, button, [role="button"], [role="tab"], [role="tablist"], nav, ul, ol, img, svg, video, canvas, iframe, input, form, article, details, [class*="card" i], [class*="grid" i], [class*="badge" i]';
+
+  const componentCatalog = [];
+  const seenCompSlugs = new Set();
+  const allocSlug = (base) => {
+    let s = toSlug(base);
+    if (!seenCompSlugs.has(s)) {
+      seenCompSlugs.add(s);
+      return s;
+    }
+    let idx = 2;
+    while (seenCompSlugs.has(`${s}-${idx}`)) idx += 1;
+    seenCompSlugs.add(`${s}-${idx}`);
+    return `${s}-${idx}`;
+  };
+
+  const inferPropsFromEl = (el) => {
+    const props = [];
+    if (el.querySelector('h1, h2, h3, h4, strong')) props.push('title');
+    if (el.querySelector('p')) props.push('description');
+    if (el.querySelector('img')) props.push('image');
+    if (el.querySelector('svg')) props.push('icon');
+    if (el.querySelector('a[href]')) props.push('href');
+    if (el.querySelector('button')) props.push('actionLabel');
+    if (el.tagName === 'BUTTON' || el.tagName === 'A') props.push('label');
+    if (props.length === 0) props.push('children');
+    return props;
+  };
 
   const sections = sectionNodes.map((sec, idx) => {
+    const sectionIndex = idx + 1;
     const box = sec.getBoundingClientRect();
     const heading = sec.querySelector('h1, h2, h3');
     const tag = sec.tagName.toLowerCase();
     const label =
       sec.getAttribute('aria-label') ||
       (heading ? fullText(heading).slice(0, 48) : '') ||
-      (tag === 'header' || tag === 'nav' ? 'Header / Navigation' : tag === 'footer' ? 'Footer' : `Section ${idx + 1}`);
+      (tag === 'header' || tag === 'nav' ? 'Header / Navigation' : tag === 'footer' ? 'Footer' : `Section ${sectionIndex}`);
 
     const rawEls = [...sec.querySelectorAll(SIGNIFICANT)].filter((el) => {
       if (!isVisible(el)) return false;
-      if (el.tagName === 'SVG' && el.closest('button, a')) return false; // icon inside button already captured
+      if (el.tagName === 'SVG' && el.closest('button, a')) return false;
       const r = el.getBoundingClientRect();
       if (r.width < 6 || r.height < 6) return false;
       return true;
@@ -348,7 +479,7 @@ export function browserExtractBlueprint({ selector = null, maxSections = 30, max
       const r = el.getBoundingClientRect();
       const t = el.tagName.toLowerCase();
       const txt =
-        ['h1', 'h2', 'h3', 'h4', 'p', 'a', 'button'].includes(t) || el.getAttribute('role') === 'tab'
+        ['h1', 'h2', 'h3', 'h4', 'p', 'a', 'button', 'summary'].includes(t) || el.getAttribute('role') === 'tab'
           ? fullText(el).slice(0, 120)
           : directText(el).slice(0, 100);
       return {
@@ -379,8 +510,166 @@ export function browserExtractBlueprint({ selector = null, maxSections = 30, max
       }
     });
 
+    // 1. Discover optical / shader / 3D / SVG-displacement components inside this section
+    const opticalEls = [];
+    const seenOptical = new Set();
+    const pushOptical = (el, reason) => {
+      if (!el || !isVisible(el) || seenOptical.has(el)) return;
+      seenOptical.add(el);
+      const r = el.getBoundingClientRect();
+      if (r.width < 32 || r.height < 32) return;
+      const st = pickStyles(el);
+      const fwName = detectFrameworkName(el);
+      const baseName = fwName || el.id || (typeof el.className === 'string' ? el.className.split(/\s+/)[0] : '') || `${label} ${reason}`;
+      const isCanvas = el.tagName === 'CANVAS';
+      let elWebGL = false;
+      if (isCanvas) {
+        try {
+          elWebGL = !!(el.getContext('webgl2') || el.getContext('webgl'));
+        } catch {}
+      }
+      const hasUrlFilter = /url\(#/i.test(st.filter || '') || /url\(#/i.test(st.backdropFilter || '');
+      const hasBackdrop = Boolean(st.backdropFilter);
+      const has3d = st.transformStyle === 'preserve-3d' || Boolean(st.perspective);
+      const hEl = el.querySelector?.('h1, h2, h3, h4');
+      const pEl = el.querySelector?.('p');
+      const suggestedName = toPascal(baseName, isCanvas ? 'ShaderSurface' : 'OpticalComponent');
+      opticalEls.push({
+        slug: allocSlug(suggestedName),
+        suggestedName,
+        frameworkName: fwName,
+        kind: 'optical-shader',
+        pipeline: 'ir-autotune-emit',
+        reason,
+        sectionIndex,
+        selector: selectorOf(el),
+        tag: el.tagName.toLowerCase(),
+        hasWebGL: elWebGL || (isCanvas && hasWebGL),
+        hasCanvas: isCanvas,
+        hasSvgFilter: hasUrlFilter,
+        hasBackdropFilter: hasBackdrop,
+        has3dPreserve: has3d,
+        pointerReactive: Boolean(el.dataset?.interactive || has3d || isCanvas),
+        scrollReactive: Boolean(el.dataset?.scroll),
+        title: hEl ? fullText(hEl).slice(0, 56) : '',
+        subtitle: pEl ? fullText(pEl).slice(0, 88) : '',
+        rect: {
+          x: round1(r.left + window.scrollX),
+          y: round1(r.top + window.scrollY),
+          width: round1(r.width),
+          height: round1(r.height),
+        },
+        styles: st,
+        inferredProps: inferPropsFromEl(el),
+      });
+    };
+
+    for (const c of canvases) pushOptical(c, 'webgl-canvas');
+    for (const el of [sec, ...sec.querySelectorAll('*')]) {
+      if (!isVisible(el) || el.tagName === 'CANVAS') continue;
+      const s = getComputedStyle(el);
+      const bf = s.backdropFilter || s.webkitBackdropFilter || '';
+      const flt = s.filter || '';
+      const hasUrlFlt = /url\(#/i.test(bf) || /url\(#/i.test(flt);
+      const hasRichBackdrop = /blur\(/i.test(bf) && el.tagName !== 'HEADER' && el.getBoundingClientRect().height >= 48;
+      const is3dInteractive = (s.transformStyle === 'preserve-3d' || Boolean(el.dataset?.interactive)) && el.getBoundingClientRect().width >= 80;
+      if (hasUrlFlt) pushOptical(el, 'svg-displacement');
+      else if (is3dInteractive) pushOptical(el, '3d-interactive');
+      else if (hasRichBackdrop) pushOptical(el, 'glass-surface');
+      if (opticalEls.length >= 4) break;
+    }
+
+    // In isolated --selector mode, guarantee the target root itself is cataloged as a component!
+    if (selector && opticalEls.length === 0) {
+      pushOptical(sec, 'isolated-component');
+    }
+    componentCatalog.push(...opticalEls);
+
+    // 2. Discover Repeating UI Component Patterns (e.g., 3x FeatureCard, 4x PricingCard)
+    const containers = [sec, ...sec.querySelectorAll('div, ul, ol, section')].filter((c) => {
+      if (!isVisible(c)) return false;
+      return c.children.length >= 2 && c.children.length <= 24;
+    });
+    const seenGroups = new Set();
+    for (const container of containers) {
+      const visKids = [...container.children].filter((k) => {
+        if (!isVisible(k)) return false;
+        const r = k.getBoundingClientRect();
+        return r.width >= 60 && r.height >= 28;
+      });
+      if (visKids.length < 2) continue;
+      const bySig = new Map();
+      for (const k of visKids) {
+        const childTags = [...k.children].map((c) => c.tagName.toLowerCase()).slice(0, 6).join(',');
+        const cls0 = typeof k.className === 'string' ? k.className.trim().split(/\s+/)[0] || '' : '';
+        const sig = `${k.tagName.toLowerCase()}|${cls0}|${childTags}`;
+        if (!bySig.has(sig)) bySig.set(sig, []);
+        bySig.get(sig).push(k);
+      }
+      for (const [sig, group] of bySig.entries()) {
+        if (group.length < 2) continue;
+        const sample = group[0];
+        // Skip trivial plain text/link lists without visual framing unless styled buttons/tabs
+        const st = getComputedStyle(sample);
+        const hasSurface =
+          (st.backgroundColor && st.backgroundColor !== 'rgba(0, 0, 0, 0)') ||
+          (st.borderTopWidth && st.borderTopWidth !== '0px') ||
+          (st.boxShadow && st.boxShadow !== 'none') ||
+          sample.children.length >= 2;
+        if (!hasSurface) continue;
+        const dedupKey = `${sectionIndex}|${sig}`;
+        if (seenGroups.has(dedupKey)) continue;
+        seenGroups.add(dedupKey);
+
+        const fwName = detectFrameworkName(sample);
+        const cls0 = typeof sample.className === 'string' ? sample.className.trim().split(/\s+/)[0] || '' : '';
+        const isTabGroup = sample.tagName === 'BUTTON' || sample.getAttribute('role') === 'tab';
+        const suggestedName = toPascal(fwName || cls0 || (isTabGroup ? 'TabButton' : `${label} Card`), 'RepeatedCard');
+        const r = sample.getBoundingClientRect();
+        componentCatalog.push({
+          slug: allocSlug(suggestedName),
+          suggestedName,
+          frameworkName: fwName,
+          kind: isTabGroup ? 'interactive-widget' : 'repeated-ui',
+          pipeline: 'react-token-component',
+          count: group.length,
+          sectionIndex,
+          selector: selectorOf(sample),
+          containerSelector: selectorOf(container),
+          tag: sample.tagName.toLowerCase(),
+          rect: { x: round1(r.left + window.scrollX), y: round1(r.top + window.scrollY), width: round1(r.width), height: round1(r.height) },
+          inferredProps: inferPropsFromEl(sample),
+        });
+      }
+    }
+
+    // 3. Discover <details> accordions / forms as interactive widgets
+    const detailsList = [...sec.querySelectorAll('details')].filter(isVisible);
+    if (detailsList.length > 0) {
+      const sample = detailsList[0];
+      const r = sample.getBoundingClientRect();
+      componentCatalog.push({
+        slug: allocSlug('AccordionItem'),
+        suggestedName: 'AccordionItem',
+        frameworkName: detectFrameworkName(sample),
+        kind: 'interactive-widget',
+        pipeline: 'react-token-component',
+        count: detailsList.length,
+        sectionIndex,
+        selector: selectorOf(sample),
+        tag: 'details',
+        rect: { x: round1(r.left + window.scrollX), y: round1(r.top + window.scrollY), width: round1(r.width), height: round1(r.height) },
+        inferredProps: ['summary', 'content', 'defaultOpen'],
+      });
+    }
+
+    const hasOptical =
+      hasWebGL ||
+      canvases.length > 0 ||
+      opticalEls.some((o) => o.hasSvgFilter || o.hasBackdropFilter || o.has3dPreserve);
+
     return {
-      index: idx + 1,
+      index: sectionIndex,
       tag,
       label,
       selector: selectorOf(sec),
@@ -394,6 +683,7 @@ export function browserExtractBlueprint({ selector = null, maxSections = 30, max
       techFlags: {
         canvasCount: canvases.length,
         hasWebGL,
+        hasOptical,
         svgCount: sec.querySelectorAll('svg').length,
         videoCount: sec.querySelectorAll('video').length,
         iframeCount: sec.querySelectorAll('iframe').length,
@@ -439,7 +729,11 @@ export function browserExtractBlueprint({ selector = null, maxSections = 30, max
       fontSize: bodyStyle.fontSize,
     },
     cssVariables,
+    cssKeyframes,
+    cssProperties,
+    svgFilters,
     fonts: uniqueFonts,
+    componentCatalog: componentCatalog.slice(0, 32),
     sections,
   };
 }

@@ -1,8 +1,9 @@
-// Image tiling, banded stitching, side-by-side panels, and contact sheets via sharp.
+// Image tiling, banded stitching, side-by-side panels, contact sheets,
+// PBR channel stats, AND Semantic Zone-Decomposed Diagnostic Attribution for unmake-web v2.0.
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import sharp from 'sharp';
-import { fail } from './common.mjs';
+import { fail, round } from './common.mjs';
 
 const OPEN = { limitInputPixels: false };
 export const FILLER_RGBA = [255, 0, 255, 255];
@@ -194,7 +195,6 @@ export async function analyzeTextureChannels(filePath) {
       uniqueValues: s.seen.size,
     };
   });
-  // Heuristic: likely channel-packed PBR if R/G/B means or stds diverge significantly.
   const rgbDiverges =
     Math.abs(channels[0].mean - channels[1].mean) > 15 ||
     Math.abs(channels[1].mean - channels[2].mean) > 15 ||
@@ -208,4 +208,170 @@ export async function analyzeTextureChannels(filePath) {
     channels,
     likelyChannelPacked: rgbDiverges && channels[1].uniqueValues > 4,
   };
+}
+
+/**
+ * Computes spatial-zone diff diagnostics ("x-ray vision" for shader/optical sections & components):
+ * meanMAE, silhouette IoU, centroid shift, zone-split MAE (bg/interior/bevel/rim),
+ * directional rim luma bias, chromatic fringe delta, and contrast/brightness deltas.
+ */
+export function analyzeZoneDiagnostics(refRaw, buildRaw, width, height) {
+  const n = width * height;
+  if (n < 16) return null;
+  const refL = new Float32Array(n);
+  const bldL = new Float32Array(n);
+  const absErr = new Float32Array(n);
+
+  const cornerIdx = [0, width - 1, (height - 1) * width, n - 1];
+  let refBgSum = 0;
+  let bldBgSum = 0;
+  for (const ci of cornerIdx) {
+    const o = ci * 4;
+    refBgSum += 0.2126 * refRaw[o] + 0.7152 * refRaw[o + 1] + 0.0722 * refRaw[o + 2];
+    bldBgSum += 0.2126 * buildRaw[o] + 0.7152 * buildRaw[o + 1] + 0.0722 * buildRaw[o + 2];
+  }
+  const refBgL = refBgSum / cornerIdx.length;
+  const bldBgL = bldBgSum / cornerIdx.length;
+
+  let refMeanL = 0;
+  let bldMeanL = 0;
+  let totalAbsErr = 0;
+  let refInter = 0;
+  let refUnion = 0;
+  let refCx = 0, refCy = 0, refMass = 0;
+  let bldCx = 0, bldCy = 0, bldMass = 0;
+
+  const refLumaSample = [];
+  const bldLumaSample = [];
+  const stride = Math.max(1, Math.floor(n / 4096));
+
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const p = y * width + x;
+      const i = p * 4;
+      const rl = 0.2126 * refRaw[i] + 0.7152 * refRaw[i + 1] + 0.0722 * refRaw[i + 2];
+      const bl = 0.2126 * buildRaw[i] + 0.7152 * buildRaw[i + 1] + 0.0722 * buildRaw[i + 2];
+      refL[p] = rl;
+      bldL[p] = bl;
+      const err = (Math.abs(refRaw[i] - buildRaw[i]) + Math.abs(refRaw[i + 1] - buildRaw[i + 1]) + Math.abs(refRaw[i + 2] - buildRaw[i + 2])) / 3;
+      absErr[p] = err;
+      totalAbsErr += err;
+      refMeanL += rl;
+      bldMeanL += bl;
+      if (p % stride === 0) {
+        refLumaSample.push(rl);
+        bldLumaSample.push(bl);
+      }
+      const rFg = Math.abs(rl - refBgL) > 14;
+      const bFg = Math.abs(bl - bldBgL) > 14;
+      if (rFg && bFg) refInter += 1;
+      if (rFg || bFg) refUnion += 1;
+      if (rFg) { refCx += x; refCy += y; refMass += 1; }
+      if (bFg) { bldCx += x; bldCy += y; bldMass += 1; }
+    }
+  }
+
+  refLumaSample.sort((a, b) => a - b);
+  bldLumaSample.sort((a, b) => a - b);
+  const pct = (arr, q) => arr[Math.min(arr.length - 1, Math.max(0, Math.floor(arr.length * q)))] ?? 0;
+  const refContrast = pct(refLumaSample, 0.95) - pct(refLumaSample, 0.05);
+  const bldContrast = pct(bldLumaSample, 0.95) - pct(bldLumaSample, 0.05);
+
+  let bgErr = 0, bgCnt = 0;
+  let intErr = 0, intCnt = 0;
+  let bevErr = 0, bevCnt = 0;
+  let rimErr = 0, rimCnt = 0;
+  let refRimRb = 0, bldRimRb = 0;
+  const rimQuad = { tl: [0, 0], tr: [0, 0], bl: [0, 0], br: [0, 0] };
+
+  const hx = width / 2;
+  const hy = height / 2;
+  const marginX = Math.max(4, width * 0.08);
+  const marginY = Math.max(4, height * 0.08);
+  const bevelX = Math.max(8, width * 0.2);
+  const bevelY = Math.max(8, height * 0.2);
+
+  for (let y = 1; y < height - 1; y++) {
+    for (let x = 1; x < width - 1; x++) {
+      const p = y * width + x;
+      const grad = Math.hypot(refL[p + 1] - refL[p - 1], refL[p + width] - refL[p - width]);
+      const dxEdge = Math.min(x, width - 1 - x);
+      const dyEdge = Math.min(y, height - 1 - y);
+      const nearOuter = dxEdge < marginX || dyEdge < marginY;
+      const inBevel = !nearOuter && (dxEdge < bevelX || dyEdge < bevelY);
+
+      if (grad > 28) {
+        rimErr += absErr[p];
+        rimCnt += 1;
+        const i = p * 4;
+        refRimRb += Math.abs(refRaw[i] - refRaw[i + 2]);
+        bldRimRb += Math.abs(buildRaw[i] - buildRaw[i + 2]);
+        const bias = bldL[p] - refL[p];
+        const qKey = y < hy ? (x < hx ? 'tl' : 'tr') : (x < hx ? 'bl' : 'br');
+        rimQuad[qKey][0] += bias;
+        rimQuad[qKey][1] += 1;
+      } else if (nearOuter) {
+        bgErr += absErr[p];
+        bgCnt += 1;
+      } else if (inBevel) {
+        bevErr += absErr[p];
+        bevCnt += 1;
+      } else {
+        intErr += absErr[p];
+        intCnt += 1;
+      }
+    }
+  }
+
+  const qAvg = ([sum, cnt]) => (cnt > 0 ? round(sum / cnt, 1) : 0);
+  return {
+    meanMae: round(totalAbsErr / n, 2),
+    silhouetteIoU: refUnion > 16 ? round(refInter / refUnion, 3) : 1.0,
+    boxShift: {
+      dx: refMass > 16 && bldMass > 16 ? round(bldCx / bldMass - refCx / refMass, 1) : 0,
+      dy: refMass > 16 && bldMass > 16 ? round(bldCy / bldMass - refCy / refMass, 1) : 0,
+    },
+    zones: {
+      backgroundMae: bgCnt > 0 ? round(bgErr / bgCnt, 2) : 0,
+      interiorMae: intCnt > 0 ? round(intErr / intCnt, 2) : 0,
+      bevelMae: bevCnt > 0 ? round(bevErr / bevCnt, 2) : 0,
+      rimMae: rimCnt > 0 ? round(rimErr / rimCnt, 2) : 0,
+    },
+    rimLumaBias: {
+      topLeft: qAvg(rimQuad.tl),
+      topRight: qAvg(rimQuad.tr),
+      bottomLeft: qAvg(rimQuad.bl),
+      bottomRight: qAvg(rimQuad.br),
+    },
+    lumaBias: round((bldMeanL - refMeanL) / Math.max(1, n), 2),
+    contrastDelta: round(bldContrast - refContrast, 2),
+    chromaticFringeDelta: rimCnt > 0 ? round((bldRimRb - refRimRb) / rimCnt, 2) : 0,
+  };
+}
+
+/** Generate ranked, concrete optical repair hints from semantic zone diagnostics. */
+export function buildNextFixes(diag) {
+  if (!diag || diag.meanMae <= 8) return [];
+  const fixes = [];
+  if (diag.silhouetteIoU < 0.85) {
+    fixes.push(`Silhouette IoU is ${diag.silhouetteIoU} (shift dx=${diag.boxShift.dx}px, dy=${diag.boxShift.dy}px): align bounding size, corner radius, and squircleN first.`);
+  }
+  if (diag.zones.rimMae > Math.max(12, diag.zones.interiorMae * 1.4)) {
+    const worst = Object.entries(diag.rimLumaBias).sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]))[0];
+    const dir = worst && worst[1] < 0 ? 'darker' : 'brighter';
+    fixes.push(`Rim MAE (${diag.zones.rimMae}) dominates interior (${diag.zones.interiorMae}); ${worst?.[0] || 'rim'} is ${dir} by ${worst?.[1] ?? 0} luma — adjust rimIntensity/fresnelPower/keyAngle.`);
+  }
+  if (Math.abs(diag.chromaticFringeDelta) > 8) {
+    fixes.push(`Chromatic R-B rim delta is ${diag.chromaticFringeDelta}: ${diag.chromaticFringeDelta < 0 ? 'increase' : 'decrease'} uDispersion / iridescence.`);
+  }
+  if (Math.abs(diag.contrastDelta) > 25) {
+    fixes.push(`Contrast delta (p95-p5) is ${diag.contrastDelta}: ${diag.contrastDelta < 0 ? 'increase contrast / deepen darkHorizon' : 'soften contrast / lift shadows'}.`);
+  }
+  if (Math.abs(diag.lumaBias) > 18) {
+    fixes.push(`Overall mean luma bias is ${diag.lumaBias}: ${diag.lumaBias < 0 ? 'brighten tint / exposure' : 'darken tint / background'}.`);
+  }
+  if (diag.zones.bevelMae > 14) {
+    fixes.push(`Bevel zone MAE is ${diag.zones.bevelMae}: tune bevelWidth/refraction or run autotune.mjs.`);
+  }
+  return fixes.slice(0, 3);
 }

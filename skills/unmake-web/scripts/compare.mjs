@@ -1,9 +1,12 @@
 #!/usr/bin/env node
-// Vision-Optional Dual-Mode Comparator for unmake-web (by Pranav / @pranavk429).
+// Vision-Optional Dual-Mode Comparator v2.0 for unmake-web (by Pranav / @pranavk429).
 // 1. Full-page tiled side-by-side + red pixel-diff heatmaps + --crop zoom
 // 2. Section-Aligned Visual Diff (immune to cascading height shifts from earlier sections!)
-// 3. Symbolic Computed-Style & Geometry Diff (gives weak-vision / text-only models exact CSS deltas!)
-// 4. Visual Hotspot -> Build DOM Selector mapping.
+// 3. Symbolic Computed-Style & Geometry Diff (exact CSS deltas!)
+// 4. Semantic Zone-Decomposed Optical Diagnostics (silhouetteIoU, bg/interior/bevel/rim MAE,
+//    rimLumaBias, contrastDelta, chromaticFringeDelta, ranked nextFixes[]) on WebGL/canvas/optical
+//    sections AND single-component mode!
+// 5. Visual Hotspot -> Build DOM Selector mapping.
 import { existsSync } from 'node:fs';
 import { mkdir, rm } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
@@ -11,14 +14,21 @@ import { parseArgs } from 'node:util';
 import pixelmatch from 'pixelmatch';
 import sharp from 'sharp';
 import { fail, readJson, writeJson } from './lib/common.mjs';
-import { captionStrip, describeImage, fromRawRgba, openImage, readRgbaBand } from './lib/image.mjs';
+import {
+  analyzeZoneDiagnostics,
+  buildNextFixes,
+  captionStrip,
+  describeImage,
+  fromRawRgba,
+  openImage,
+  readRgbaBand,
+} from './lib/image.mjs';
 import { normalizeFontFamily, parsePx, rgbToHex } from './lib/style-utils.mjs';
 
 const HELP = `Usage: node compare.mjs <ref-dir-or-png> <build-dir-or-png> [options]
 
-Compares reference vs build using BOTH pixel heatmaps AND symbolic computed-style diffs.
-Passing directories (e.g. .wre/reference .wre/build) automatically enables Section-Aligned
-visual diffing + Symbolic CSS/Geometry diffs using blueprint-<viewport>.json!
+Compares reference vs build using pixel heatmaps, section-aligned diffs, symbolic computed-style diffs,
+AND semantic zone-decomposed optical diagnostics (for shader/canvas/optical sections & components)!
 
 Options:
   --viewport <name>     Viewport name when comparing dirs (default: desktop)
@@ -185,7 +195,7 @@ await sharp({
   .png()
   .toFile(join(outDir, 'overview.png'));
 
-// 2. Section-Aligned Visual Diff + Symbolic Computed-Style Diff (the Vision-Optional engine!)
+// 2. Section-Aligned Visual Diff + Symbolic CSS Diff + Semantic Optical Zone Diagnostics
 function diffElementPair(refEl, buildEl) {
   const issues = [];
   const rs = refEl.styles || {};
@@ -223,6 +233,9 @@ function diffElementPair(refEl, buildEl) {
   }
   if (Boolean(rs.boxShadow) !== Boolean(bs.boxShadow)) {
     issues.push(`boxShadow: build ${bs.boxShadow ? 'present' : 'MISSING'} vs ref "${rs.boxShadow || 'none'}"`);
+  }
+  if (Boolean(rs.backdropFilter) !== Boolean(bs.backdropFilter)) {
+    issues.push(`backdropFilter: build "${bs.backdropFilter || 'none'}" vs ref "${rs.backdropFilter || 'none'}"`);
   }
   if (rs.gap !== bs.gap && (rs.gap || bs.gap)) strDiff('gap', rs.gap, bs.gap);
   if (refEl.lines && buildEl.lines && refEl.lines !== buildEl.lines) {
@@ -275,10 +288,15 @@ function mapHotspotToElement(hotspot, buildSection) {
 }
 
 const sectionDiffs = [];
+let componentDiagnostics = null;
+let componentNextFixes = [];
+
 if (refIn.blueprint && buildIn.blueprint) {
   const refBp = await readJson(refIn.blueprint);
   const buildBp = await readJson(buildIn.blueprint);
   const count = Math.max(refBp.sections.length, buildBp.sections.length);
+  const isSingleComponent = count === 1;
+
   for (let i = 0; i < count; i += 1) {
     const rSec = refBp.sections[i];
     const bSec = buildBp.sections[i];
@@ -293,11 +311,10 @@ if (refIn.blueprint && buildIn.blueprint) {
       continue;
     }
 
-    // Section-Aligned Pixel Comparison (compares each section in its OWN y-origin!)
     const secH = Math.max(1, Math.min(2000, Math.round(Math.max(rSec.rect.height, bSec.rect.height))));
     const [rBand, bBand] = await Promise.all([
-      readRgbaBand(reference, Math.max(0, Math.round(rSec.rect.y)), secH),
-      readRgbaBand(build, Math.max(0, Math.round(bSec.rect.y)), secH),
+      readRgbaBand(reference, Math.max(0, Math.round(isSingleComponent ? 0 : rSec.rect.y)), secH),
+      readRgbaBand(build, Math.max(0, Math.round(isSingleComponent ? 0 : bSec.rect.y)), secH),
     ]);
     const diffBuf = Buffer.alloc(width * secH * 4);
     const secMismatch = pixelmatch(rBand, bBand, diffBuf, width, secH, {
@@ -309,7 +326,21 @@ if (refIn.blueprint && buildIn.blueprint) {
     const hotspot = findHotspotBbox(diffBuf, width, secH, bSec.rect.y);
     const hotspotElement = mapHotspotToElement(hotspot, bSec);
 
-    // Symbolic Computed-Style & Geometry Diff
+    // Semantic Zone Diagnostics for optical / WebGL / canvas sections OR single-component mode!
+    let zoneDiagnostics = null;
+    let nextFixes = [];
+    const needsOpticalDiag =
+      isSingleComponent ||
+      Boolean(rSec.techFlags?.hasWebGL || rSec.techFlags?.canvasCount > 0 || rSec.techFlags?.hasOptical);
+    if (needsOpticalDiag) {
+      zoneDiagnostics = analyzeZoneDiagnostics(rBand, bBand, width, secH);
+      nextFixes = buildNextFixes(zoneDiagnostics);
+      if (isSingleComponent) {
+        componentDiagnostics = zoneDiagnostics;
+        componentNextFixes = nextFixes;
+      }
+    }
+
     const styleIssues = [];
     const hDelta = Math.round(bSec.rect.height - rSec.rect.height);
     if (Math.abs(hDelta) >= 4) {
@@ -327,7 +358,6 @@ if (refIn.blueprint && buildIn.blueprint) {
       styleIssues.push({ target: rSec.selector, deltas: [`section padding: build "${bSec.styles.padding || '0px'}" vs ref "${rSec.styles.padding || '0px'}"`] });
     }
 
-    // Match inner elements by tag + text similarity or tag-order
     const usedBuild = new Set();
     for (const rEl of rSec.elements.slice(0, 25)) {
       let matchIdx = -1;
@@ -360,9 +390,16 @@ if (refIn.blueprint && buildIn.blueprint) {
       alignedMismatchPercent: alignedPct,
       hotspot,
       hotspotElement,
+      zoneDiagnostics,
+      nextFixes,
       styleIssues: styleIssues.slice(0, 12),
     });
   }
+} else if (height <= 1200) {
+  // Raw PNG-to-PNG component compare without blueprints -> still compute semantic zone diagnostics!
+  const [rBand, bBand] = await Promise.all([readRgbaBand(reference, 0, height), readRgbaBand(build, 0, height)]);
+  componentDiagnostics = analyzeZoneDiagnostics(rBand, bBand, width, height);
+  componentNextFixes = buildNextFixes(componentDiagnostics);
 }
 
 await rm(normalizedPath, { force: true });
@@ -381,17 +418,25 @@ const report = {
   overview: 'overview.png',
   tiles,
   sectionDiffs,
+  componentDiagnostics,
+  componentNextFixes,
 };
 
 await writeJson(join(outDir, 'report.json'), report);
 
-// Concise, high-signal terminal summary (ideal for BOTH vision and text-only models).
 console.log(`Viewport: ${vp} | Ref ${reference.width}x${reference.height} vs Build ${originalBuild.width}x${originalBuild.height}`);
 console.log(`Height delta: ${report.heightDeltaPx > 0 ? '+' : ''}${report.heightDeltaPx}px | Overall mismatch: ${overall}% | First diverging tile: ${report.firstDivergingTile ?? 'none'}`);
 if (sectionDiffs.length > 0) {
-  console.log('\nSection-aligned diff + symbolic CSS deltas:');
+  console.log('\nSection-aligned diff + symbolic CSS + optical zone diagnostics:');
   for (const s of sectionDiffs) {
     console.log(`  [${s.sectionIndex}] ${s.label} — aligned mismatch ${s.alignedMismatchPercent}% | heightDelta ${s.heightDeltaPx >= 0 ? '+' : ''}${s.heightDeltaPx ?? 0}px`);
+    if (s.zoneDiagnostics) {
+      const z = s.zoneDiagnostics;
+      console.log(`      optical zones: MAE=${z.meanMae} IoU=${z.silhouetteIoU} bg=${z.zones.backgroundMae} interior=${z.zones.interiorMae} bevel=${z.zones.bevelMae} rim=${z.zones.rimMae} contrastDelta=${z.contrastDelta}`);
+    }
+    if (s.nextFixes?.length) {
+      console.log(`      optical fix: ${s.nextFixes[0]}`);
+    }
     if (s.hotspotElement) {
       console.log(`      hotspot -> ${s.hotspotElement.selector} (${s.hotspot.width}x${s.hotspot.height} at y=${s.hotspot.y})`);
     }
@@ -400,6 +445,10 @@ if (sectionDiffs.length > 0) {
       else console.log(`      • ${issue.target}: ${issue.deltas.join('; ')}`);
     }
   }
+} else if (componentDiagnostics) {
+  const z = componentDiagnostics;
+  console.log(`Optical zones: MAE=${z.meanMae} IoU=${z.silhouetteIoU} bg=${z.zones.backgroundMae} interior=${z.zones.interiorMae} bevel=${z.zones.bevelMae} rim=${z.zones.rimMae} contrastDelta=${z.contrastDelta}`);
+  for (const fix of componentNextFixes) console.log(`  • ${fix}`);
 }
 console.log(`\nDiff images & report: ${outDir}`);
 

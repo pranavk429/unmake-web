@@ -1,9 +1,9 @@
 {
   "name": "unmake-web",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
-  "description": "Agent skill for recreating live public websites and standalone UI components using Playwright, CDP, computed-style blueprints, and pixel diffs.",
+  "description": "Agent skill for recreating live public websites and embedded or standalone UI components, React elements, and WebGL/WebGPU shaders using Playwright, CDP, Component IR, GPU inverse solving, and dual diffs.",
   "author": "Pranav (@pranavk429)",
   "license": "MIT",
   "repository": {
@@ -16,6 +16,6 @@
   "scripts": {
     "setup": "npm install --prefix skills/unmake-web/scripts",
     "doctor": "node skills/unmake-web/scripts/doctor.mjs",
-    "test": "node skills/unmake-web/scripts/test/run-tests.mjs"
+    "test": "node skills/unmake-web/scripts/test/v2-unit.test.mjs && node skills/unmake-web/scripts/test/run-tests.mjs"
   }
 }
