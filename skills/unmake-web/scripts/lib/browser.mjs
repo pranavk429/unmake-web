@@ -1,21 +1,66 @@
-// Resilient Chromium discovery and launch for unmake-web (by Pranav / @pranavk429).
-// Priority: UNMAKE_CHROMIUM / PW_CHROMIUM env -> Playwright bundled -> cached ms-playwright -> system Chrome/Edge/Brave/Arc.
-import { existsSync, readdirSync } from 'node:fs';
-import { homedir } from 'node:os';
+// Warm Persistent Chromium Daemon (connectOverCDP + --use-mock-keychain)
+// and isolated BrowserContext lifecycle for unmake-web v4.0 (by Pranav / @pranavk429).
+import { spawn } from 'node:child_process';
+import { existsSync, readdirSync, rmSync } from 'node:fs';
+import { mkdir, readFile, rm, unlink, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:net';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium } from 'playwright-core';
-import { fail } from './common.mjs';
+import { fail, sleep } from './common.mjs';
 
-function findCachedPlaywrightChromium() {
-  const cacheRoots = [
-    process.env.PLAYWRIGHT_BROWSERS_PATH,
-    join(homedir(), 'Library', 'Caches', 'ms-playwright'),
-    join(homedir(), '.cache', 'ms-playwright'),
-    join(homedir(), 'AppData', 'Local', 'ms-playwright'),
-  ].filter(Boolean);
+const UID = typeof process.getuid === 'function' ? process.getuid() : 'user';
+const DAEMON_STATE_PATH = join(tmpdir(), `unmake-web-daemon-${UID}.json`);
+const DAEMON_IDLE_MS = Number(process.env.UNMAKE_DAEMON_IDLE_MS) || 10 * 60 * 1000;
 
-  const candidates = [];
-  for (const root of cacheRoots) {
+export const DAEMON_BASE_ARGS = [
+  '--headless=new',
+  '--remote-debugging-address=127.0.0.1',
+  '--no-first-run',
+  '--no-default-browser-check',
+  '--use-mock-keychain',
+  '--password-store=basic',
+  '--disable-background-networking',
+  '--disable-renderer-backgrounding',
+  '--use-gl=angle',
+  '--enable-webgl',
+  '--ignore-gpu-blocklist',
+];
+
+function getPlatformCacheRoots(platform) {
+  const roots = [process.env.PLAYWRIGHT_BROWSERS_PATH];
+  if (platform === 'darwin') roots.push(join(homedir(), 'Library', 'Caches', 'ms-playwright'));
+  else if (platform === 'win32') roots.push(join(process.env.LOCALAPPDATA || join(homedir(), 'AppData', 'Local'), 'ms-playwright'));
+  else roots.push(join(homedir(), '.cache', 'ms-playwright'));
+  return [...new Set(roots.filter(Boolean))];
+}
+
+function getPlatformRelPaths(platform, arch) {
+  if (platform === 'darwin') {
+    const arm = [
+      'chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing',
+      'chrome-mac/Chromium.app/Contents/MacOS/Chromium',
+      'chrome-headless-shell-mac-arm64/chrome-headless-shell',
+    ];
+    const x64 = [
+      'chrome-mac-x64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing',
+      'chrome-mac/Chromium.app/Contents/MacOS/Chromium',
+      'chrome-headless-shell-mac-x64/chrome-headless-shell',
+    ];
+    return arch === 'arm64' ? [...new Set([...arm, ...x64])] : x64;
+  }
+  if (platform === 'win32') {
+    return ['chrome-win64/chrome.exe', 'chrome-win/chrome.exe', 'chrome-headless-shell-win64/chrome-headless-shell.exe'];
+  }
+  return arch === 'arm64'
+    ? ['chrome-linux-arm64/chrome', 'chrome-headless-shell-linux-arm64/chrome-headless-shell']
+    : ['chrome-linux64/chrome', 'chrome-linux/chrome', 'chrome-headless-shell-linux64/chrome-headless-shell'];
+}
+
+function findCachedPlaywrightChromium(platform = process.platform, arch = process.arch) {
+  const rels = getPlatformRelPaths(platform, arch);
+  const out = [];
+  for (const root of getPlatformCacheRoots(platform)) {
     if (!existsSync(root)) continue;
     let entries = [];
     try {
@@ -23,97 +68,269 @@ function findCachedPlaywrightChromium() {
     } catch {
       continue;
     }
-    // Prefer newest full chromium, then chromium_headless_shell.
     const sorted = entries
       .filter((e) => /^chromium(?:_headless_shell)?-\d+$/.test(e))
       .sort((a, b) => {
-        const aShell = a.includes('headless_shell') ? 1 : 0;
-        const bShell = b.includes('headless_shell') ? 1 : 0;
-        if (aShell !== bShell) return aShell - bShell;
-        const aNum = Number(a.split('-').pop()) || 0;
-        const bNum = Number(b.split('-').pop()) || 0;
-        return bNum - aNum;
+        const aS = a.includes('headless_shell') ? 1 : 0;
+        const bS = b.includes('headless_shell') ? 1 : 0;
+        if (aS !== bS) return aS - bS;
+        return (Number(b.split('-').pop()) || 0) - (Number(a.split('-').pop()) || 0);
       });
-
     for (const dir of sorted) {
-      const base = join(root, dir);
-      const relPaths = [
-        'chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing',
-        'chrome-mac-x64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing',
-        'chrome-mac/Chromium.app/Contents/MacOS/Chromium',
-        'chrome-headless-shell-mac-arm64/chrome-headless-shell',
-        'chrome-headless-shell-mac-x64/chrome-headless-shell',
-        'chrome-linux/chrome',
-        'chrome-linux64/chrome',
-        'chrome-headless-shell-linux64/chrome-headless-shell',
-        'chrome-win/chrome.exe',
-        'chrome-win64/chrome.exe',
-      ];
-      for (const rel of relPaths) {
-        const full = join(base, rel);
-        if (existsSync(full)) candidates.push({ label: `ms-playwright cache (${dir})`, executablePath: full });
+      for (const rel of rels) {
+        const full = join(root, dir, rel);
+        if (existsSync(full)) out.push({ label: `ms-playwright (${dir})`, executablePath: full });
       }
     }
   }
-  return candidates;
+  return out;
 }
 
-function findSystemBrowsers() {
-  const paths = [
-    ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', 'macOS Google Chrome'],
-    ['/Applications/Chromium.app/Contents/MacOS/Chromium', 'macOS Chromium'],
-    ['/Applications/Brave Browser.app/Contents/MacOS/Brave Browser', 'macOS Brave'],
-    ['/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge', 'macOS Edge'],
-    ['/Applications/Arc.app/Contents/MacOS/Arc', 'macOS Arc'],
-    ['/usr/bin/chromium', 'Linux Chromium'],
-    ['/usr/bin/chromium-browser', 'Linux Chromium'],
-    ['/usr/bin/google-chrome', 'Linux Google Chrome'],
-  ];
-  return paths
-    .filter(([p]) => existsSync(p))
-    .map(([executablePath, label]) => ({ label, executablePath }));
+function findSystemBrowsers(platform = process.platform) {
+  let paths = [];
+  if (platform === 'darwin') {
+    paths = [
+      ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', 'macOS Google Chrome'],
+      ['/Applications/Chromium.app/Contents/MacOS/Chromium', 'macOS Chromium'],
+      ['/Applications/Brave Browser.app/Contents/MacOS/Brave Browser', 'macOS Brave'],
+    ];
+  } else if (platform === 'win32') {
+    const pf = process.env.PROGRAMFILES || 'C:\\Program Files';
+    paths = [
+      [join(pf, 'Google', 'Chrome', 'Application', 'chrome.exe'), 'Windows Chrome'],
+      [join(pf, 'Microsoft', 'Edge', 'Application', 'msedge.exe'), 'Windows Edge'],
+    ];
+  } else {
+    paths = [
+      ['/usr/bin/chromium', 'Linux Chromium'],
+      ['/usr/bin/google-chrome', 'Linux Google Chrome'],
+    ];
+  }
+  return paths.filter(([p]) => existsSync(p)).map(([executablePath, label]) => ({ label, executablePath }));
 }
 
-export function discoverBrowsers() {
-  const attempts = [];
+export function findExecutablePath() {
   const envBin = process.env.UNMAKE_CHROMIUM || process.env.PW_CHROMIUM;
-  if (envBin) attempts.push({ label: 'env executable', options: { executablePath: envBin } });
-  attempts.push({ label: 'playwright default', options: {} });
-  for (const cached of findCachedPlaywrightChromium()) {
-    attempts.push({ label: cached.label, options: { executablePath: cached.executablePath } });
+  if (envBin && existsSync(envBin)) return envBin;
+  try {
+    const pwExec = chromium.executablePath();
+    if (pwExec && existsSync(pwExec)) return pwExec;
+  } catch {}
+  const cached = findCachedPlaywrightChromium();
+  if (cached.length > 0) return cached[0].executablePath;
+  const sys = findSystemBrowsers();
+  if (sys.length > 0) return sys[0].executablePath;
+  return null;
+}
+
+async function getFreePort() {
+  return new Promise((resolve, reject) => {
+    const srv = createServer();
+    srv.unref();
+    srv.on('error', reject);
+    srv.listen(0, '127.0.0.1', () => {
+      const port = srv.address()?.port || 0;
+      srv.close((err) => (err ? reject(err) : resolve(port)));
+    });
+  });
+}
+
+async function probeCdpPort(port, timeoutMs = 300) {
+  const ac = new AbortController();
+  const t = setTimeout(() => ac.abort(), timeoutMs);
+  try {
+    const r = await fetch(`http://127.0.0.1:${port}/json/version`, { signal: ac.signal });
+    if (!r.ok) return null;
+    const data = await r.json();
+    return data?.webSocketDebuggerUrl ? { wsEndpoint: data.webSocketDebuggerUrl, browser: data.Browser } : null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(t);
   }
-  attempts.push({ label: 'channel chrome', options: { channel: 'chrome' } });
-  attempts.push({ label: 'channel msedge', options: { channel: 'msedge' } });
-  for (const sys of findSystemBrowsers()) {
-    attempts.push({ label: sys.label, options: { executablePath: sys.executablePath } });
+}
+
+async function readDaemonState() {
+  if (!existsSync(DAEMON_STATE_PATH)) return null;
+  try {
+    const s = JSON.parse(await readFile(DAEMON_STATE_PATH, 'utf8'));
+    return s && typeof s.port === 'number' && typeof s.pid === 'number' ? s : null;
+  } catch {
+    return null;
   }
-  return attempts;
+}
+
+export async function getDaemonStatus() {
+  const st = await readDaemonState();
+  if (!st) return { running: false, port: null, pid: null, wsEndpoint: null };
+  const probe = await probeCdpPort(st.port, 300);
+  if (!probe) return { running: false, port: st.port, pid: st.pid, wsEndpoint: null };
+  return { running: true, port: st.port, pid: st.pid, wsEndpoint: probe.wsEndpoint, browser: probe.browser };
+}
+
+export async function shutdownDaemon() {
+  const st = await readDaemonState();
+  if (st) {
+    for (const pid of [st.watchdogPid, st.pid]) {
+      if (typeof pid === 'number' && pid > 1) {
+        try {
+          process.kill(pid, 'SIGTERM');
+        } catch {}
+      }
+    }
+    if (st.port) {
+      const end = Date.now() + 2000;
+      while (Date.now() < end) {
+        if (!(await probeCdpPort(st.port, 150))) break;
+        await sleep(50);
+      }
+      if (typeof st.pid === 'number' && st.pid > 1) {
+        try {
+          process.kill(st.pid, 'SIGKILL');
+        } catch {}
+      }
+    }
+    if (st.profileDir && st.profileDir.startsWith(tmpdir())) {
+      await rm(st.profileDir, { recursive: true, force: true }).catch(() => {});
+    }
+  }
+  await unlink(DAEMON_STATE_PATH).catch(() => {});
+}
+
+function spawnIdleWatchdog(chromePid, port, profileDir, statePath, idleMs) {
+  const code = `
+    const fs = require('node:fs');
+    let lastActive = Date.now();
+    function stop() {
+      try { process.kill(${chromePid}, 'SIGTERM'); } catch {}
+      try { fs.rmSync(${JSON.stringify(profileDir)}, { recursive: true, force: true }); } catch {}
+      try { fs.unlinkSync(${JSON.stringify(statePath)}); } catch {}
+      process.exit(0);
+    }
+    setInterval(async () => {
+      try { process.kill(${chromePid}, 0); } catch { return stop(); }
+      try {
+        const r = await fetch('http://127.0.0.1:${port}/json/list');
+        if (!r.ok) return stop();
+        const list = await r.json();
+        if (list.some((t) => t.type === 'page' && t.url && t.url !== 'about:blank')) lastActive = Date.now();
+        else if (Date.now() - lastActive > ${Math.max(15000, idleMs)}) return stop();
+      } catch { return stop(); }
+    }, 20000);
+  `;
+  const child = spawn(process.execPath, ['-e', code], { detached: true, stdio: 'ignore' });
+  child.unref();
+  return child.pid;
+}
+
+async function startDaemon() {
+  const execPath = findExecutablePath();
+  if (!execPath) return null;
+  const port = await getFreePort();
+  const profileDir = join(tmpdir(), `unmake-web-profile-${UID}-${process.pid}-${Date.now()}`);
+  await mkdir(profileDir, { recursive: true });
+
+  const args = [...DAEMON_BASE_ARGS, `--remote-debugging-port=${port}`, `--user-data-dir=${profileDir}`, 'about:blank'];
+  const child = spawn(execPath, args, { detached: true, stdio: 'ignore' });
+  child.unref();
+
+  const end = Date.now() + 8000;
+  let probe = null;
+  while (Date.now() < end) {
+    probe = await probeCdpPort(port, 250);
+    if (probe) break;
+    await sleep(60);
+  }
+  if (!probe) {
+    try {
+      process.kill(child.pid, 'SIGKILL');
+    } catch {}
+    rmSync(profileDir, { recursive: true, force: true });
+    return null;
+  }
+
+  const watchdogPid = spawnIdleWatchdog(child.pid, port, profileDir, DAEMON_STATE_PATH, DAEMON_IDLE_MS);
+  const state = { pid: child.pid, watchdogPid, port, wsEndpoint: probe.wsEndpoint, profileDir, startedAt: Date.now() };
+  await writeFile(DAEMON_STATE_PATH, `${JSON.stringify(state, null, 2)}\n`, 'utf8');
+  return state;
 }
 
 export async function launchBrowser(extraArgs = []) {
-  const attempts = discoverBrowsers();
-  const errors = [];
-  const args = [
-    '--disable-blink-features=AutomationControlled',
+  const execPath = findExecutablePath();
+  const baseArgs = [
+    '--use-mock-keychain',
+    '--password-store=basic',
     '--use-gl=angle',
     '--enable-webgl',
     '--ignore-gpu-blocklist',
     ...extraArgs,
   ];
-  for (const attempt of attempts) {
+  try {
+    return await chromium.launch({ headless: true, args: baseArgs, ...(execPath ? { executablePath: execPath } : {}) });
+  } catch (err) {
     try {
-      const browser = await chromium.launch({ headless: true, args, ...attempt.options });
-      browser.__unmakeSource = attempt.label;
-      return browser;
-    } catch (error) {
-      errors.push(`${attempt.label}: ${String(error.message).split('\n')[0]}`);
+      return await chromium.launch({
+        headless: true,
+        args: [...baseArgs, '--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
+        ...(execPath ? { executablePath: execPath } : {}),
+      });
+    } catch {
+      fail(`Could not launch Chromium: ${err.message}`);
     }
   }
-  return fail(
-    [
-      'no Chromium-based browser could be launched.',
-      ...errors.slice(0, 6),
-      'Install one with: npx playwright-core install chromium',
-    ].join('\n'),
-  );
+}
+
+export async function acquireBrowserContext({
+  viewport = { width: 1440, height: 900 },
+  deviceScaleFactor = 1,
+  colorScheme,
+  ephemeral = false,
+} = {}) {
+  const disableDaemon = Boolean(ephemeral || process.env.UNMAKE_NO_DAEMON === '1');
+  const ctxOpts = { viewport, deviceScaleFactor, ...(colorScheme ? { colorScheme } : {}) };
+
+  if (!disableDaemon) {
+    let st = await getDaemonStatus();
+    if (!st.running) {
+      const started = await startDaemon();
+      if (started) st = { running: true, wsEndpoint: started.wsEndpoint };
+    }
+    if (st.running && st.wsEndpoint) {
+      try {
+        const browser = await chromium.connectOverCDP(st.wsEndpoint, { timeout: 3000 });
+        const context = await browser.newContext(ctxOpts);
+        const page = await context.newPage();
+        let released = false;
+        return {
+          browser,
+          context,
+          page,
+          isDaemon: true,
+          async release() {
+            if (released) return;
+            released = true;
+            await context.close().catch(() => {});
+            await browser.close().catch(() => {});
+          },
+        };
+      } catch {}
+    }
+  }
+
+  const browser = await launchBrowser();
+  const context = await browser.newContext(ctxOpts);
+  const page = await context.newPage();
+  let released = false;
+  return {
+    browser,
+    context,
+    page,
+    isDaemon: false,
+    async release() {
+      if (released) return;
+      released = true;
+      await context.close().catch(() => {});
+      await browser.close().catch(() => {});
+    },
+  };
 }
