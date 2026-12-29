@@ -1,9 +1,9 @@
 {
   "name": "unmake-web",
-  "version": "2.0.0",
+  "version": "4.0.0",
   "private": true,
   "type": "module",
-  "description": "Agent skill for recreating live public websites and embedded or standalone UI components, React elements, and WebGL/WebGPU shaders using Playwright, CDP, Component IR, GPU inverse solving, and dual diffs.",
+  "description": "Agent skill for single-pass warm-daemon website reverse engineering: 4-sensor scroll choreography, exact .woff2 fonts, geometry-locked SVGs, 60fps interactive WebGL components, and live scroll-synced Compare overlay.",
   "author": "Pranav (@pranavk429)",
   "license": "MIT",
   "repository": {
@@ -11,11 +11,15 @@
     "url": "https://github.com/pranavk429/unmake-web.git"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=20.9.0"
   },
   "scripts": {
     "setup": "npm install --prefix skills/unmake-web/scripts",
     "doctor": "node skills/unmake-web/scripts/doctor.mjs",
-    "test": "node skills/unmake-web/scripts/test/v2-unit.test.mjs && node skills/unmake-web/scripts/test/run-tests.mjs"
+    "validate:skill": "node --input-type=module -e 'import fs from \"node:fs\";const p=\"skills/unmake-web/SKILL.md\";const raw=fs.readFileSync(p,\"utf8\").replaceAll(String.fromCharCode(13),\"\");const lines=raw.split(String.fromCharCode(10));if(lines[0]!==\"---\"){console.error(\"validate:skill: missing YAML frontmatter\");process.exit(1);}const end=lines.indexOf(\"---\",1);if(end<0){console.error(\"validate:skill: unterminated YAML frontmatter\");process.exit(1);}const fm=lines.slice(1,end);let name=\"\";let desc=null;let inDesc=false;for(const line of fm){if(line.startsWith(\"name:\")){name=line.slice(5).trim().replace(/^\"|\"$/g,\"\");inDesc=false;}else if(line.startsWith(\"description:\")){const rest=line.slice(12).trim();if(rest===\">\"||rest===\"|\"||rest===\">-\"||rest===\"|-\"){desc=[];inDesc=true;}else{desc=[rest.replace(/^\"|\"$/g,\"\")];inDesc=false;}}else if(inDesc&&(line.startsWith(\" \")||line.startsWith(\"\\t\"))){desc.push(line.trim());}else if(inDesc&&line.trim()!==\"\"){inDesc=false;}}if(!name||!/^[a-z0-9-]+$/.test(name)){console.error(\"validate:skill: invalid name\");process.exit(1);}const description=desc?desc.join(\" \").replace(/\\s+/g,\" \").trim():\"\";if(!description||description.length>1024||description.includes(\"<\")||description.includes(\">\")){console.error(\"validate:skill: invalid description\");process.exit(1);}if(lines.length>200){console.error(\"validate:skill: SKILL.md too long\");process.exit(1);}console.log(\"validate:skill: PASS (name=\"+name+\", description=\"+description.length+\"/1024 chars, lines=\"+lines.length+\"/200)\");'",
+    "test:core": "node --test skills/unmake-web/scripts/test/core-and-geometry.test.mjs",
+    "test:capture": "node --test skills/unmake-web/scripts/test/capture-site.test.mjs",
+    "test:pipeline": "node --test skills/unmake-web/scripts/test/scaffold-and-verify.test.mjs",
+    "test": "npm run validate:skill && npm run test:core && npm run test:capture && npm run test:pipeline"
   }
 }

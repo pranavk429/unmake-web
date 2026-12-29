@@ -1,25 +1,34 @@
 #!/usr/bin/env node
-// Checks runtime prerequisites for unmake-web (by Pranav / @pranavk429).
-import { launchBrowser } from './lib/browser.mjs';
+// Runtime prerequisite check for unmake-web v4.0 (by Pranav / @pranavk429).
+import { acquireBrowserContext, shutdownDaemon } from './lib/browser.mjs';
 
-const major = Number(process.versions.node.split('.')[0]);
-console.log(`unmake-web doctor — by Pranav (@pranavk429)`);
-console.log(`- Node.js: ${process.versions.node} ${major >= 20 ? '(ok)' : '(requires >=20)'}`);
-if (major < 20) process.exit(1);
+console.log('unmake-web v4.0 doctor — by Pranav (@pranavk429)');
+console.log(`- Node.js: ${process.versions.node}`);
 
 for (const pkg of ['playwright-core', 'sharp', 'pixelmatch']) {
   try {
     await import(pkg);
-    console.log(`- ${pkg}: ok`);
-  } catch (error) {
-    console.error(`- ${pkg}: MISSING (${error.message})`);
+    console.log(`- ${pkg}: installed (ok)`);
+  } catch (err) {
+    console.error(`- ${pkg}: MISSING (${err.message})`);
     process.exit(1);
   }
 }
 
-const browser = await launchBrowser();
-const version = browser.version();
-const source = browser.__unmakeSource || 'unknown';
-await browser.close();
-console.log(`- Chromium: ${version} via ${source} (ok)`);
-console.log('All checks passed.');
+const session = await acquireBrowserContext({ viewport: { width: 320, height: 240 } });
+try {
+  const gl = await session.page.evaluate(() => {
+    const c = document.createElement('canvas');
+    const ctx = c.getContext('webgl2');
+    if (!ctx) return null;
+    const dbg = ctx.getExtension('WEBGL_debug_renderer_info');
+    return dbg ? ctx.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : ctx.getParameter(ctx.RENDERER);
+  });
+  console.log(`- Warm Chromium Daemon: connected (ok)`);
+  console.log(`- Headless WebGL2: ${gl || 'unavailable'} (${gl ? 'ok' : 'WARN'})`);
+} finally {
+  await session.release();
+  await shutdownDaemon();
+}
+
+console.log('\nAll checks passed.');

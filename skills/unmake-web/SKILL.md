@@ -1,157 +1,100 @@
 ---
 name: unmake-web
 description: >
-  Reverse-engineer any live public website — or any embedded/standalone UI component, React
-  element, WebGL/WebGPU shader, Liquid Glass/Metal surface, or interactive widget — from a URL into
-  clean-room, offline-safe code verified by pixel heatmaps, symbolic computed-style diffs, and
-  semantic optical zone diagnostics. Combines full-site Design-IR + Component Architecture Catalog
-  extraction with a deterministic local Component IR + zero-token WebGL2 GPU inverse solver +
-  8-target component compiler (Next.js, React, Vite, Astro, Framer, Vue, Svelte, HTML/ESM, SwiftUI,
-  RN-Skia, Flutter). Use whenever the user shares a URL and asks to "reverse engineer this site",
-  "clone this website", "rebuild this landing page 1:1", "extract this component/shader/animation",
-  or recreate a site's layout, React components, shaders, Liquid Glass/Metal effects, scroll
-  choreography, or micro-interactions. Zero external API keys. Do NOT use for standalone video/GIF
-  files without a URL (use unmake-ui), local repos you own, or to bypass logins, paywalls, or CAPTCHAs.
+  Reverse-engineer any live public website — including complex dynamic scroll-linked animations,
+  pinned sticky tracks, exact fonts, geometry-locked illustrations/SVGs, interactive UI components,
+  and multi-pass WebGL/WebGPU shaders — into a fast, 60fps, pixel-accurate local web app (Vite +
+  React + TypeScript + Tailwind by default, or preserving an existing Next.js/Astro project) with a
+  live scroll-synced Compare overlay. Runs locally via warm Chromium CDP with zero external API keys.
+  Do NOT use for standalone video/GIF clips without a URL (use unmake-ui), local repos you own, or
+  to bypass logins, paywalls, or CAPTCHAs.
 metadata:
   author: Pranav (@pranavk429)
   repository: https://github.com/pranavk429/unmake-web
-  version: "2.0.0"
+  version: "4.0.0"
   license: MIT
 ---
 
-# unmake-web (v2.0 — Full-Site & Component Inverse-Graphics Compiler)
+# unmake-web v4.0 — Single-Pass Capture + 4-Sensor Scroll Choreography + Live Twin Studio
 
-Recreate any live public website — AND every React component, WebGL/WebGPU shader, Liquid Glass/Metal surface, SVG filter, and interactive widget inside it — as clean-room, offline-safe code verified by pixel heatmaps, symbolic CSS diffs, and semantic optical zone diagnostics.
+Recreate any live public website from single-pass lossless `.wre/` browser truth — locking exact fonts, illustration/SVG sizing, complex scroll-driven choreography, 60fps interactive components, and multi-pass shaders.
 
-## Core Principles
+## Core Laws
 
-- **Measure & inverse-solve before writing code.** Build layouts from `blueprint-*.json`, `tokens.json`, `components.json`, and `responsive-diff.json`. For WebGL/WebGPU shaders, Liquid Glass, Liquid Metal, Fluid/Aurora canvases, and 3D cards, run `forensics.mjs` + zero-token GPU `autotune.mjs` instead of eyeballing optical floats or hand-writing WebGL boilerplate.
-- **Two coordinated pipelines inside every site:**
-  1. **Layout & Repeated React/UI Components (`inspect.mjs components`)** — Build reusable, props-driven components for every detected repeated pattern (`FeatureCard`, `PricingTier`, `TabGroup`, `AccordionItem`) and assemble sections top-to-bottom from exact measured tokens and geometry.
-  2. **Optical / Shader / Canvas / SVG-Displacement Components (`inspect.mjs ir` / `graph`)** — Every shader, canvas, Liquid Glass, Liquid Metal, or 3D optical element automatically gets a typed `.wre/components/<slug>.ir.json` + reference crop. Run `autotune.mjs` (~1–3s on GPU, 0 LLM tokens) and compile with `emit.mjs` (`--all --target react --use-client --out ./src/components/unmade`), then mount the compiled components directly into their page sections!
-- **Rebuild the real mechanism — never fake optical materials or paste static screenshots.**
-  - **Liquid Glass:** real squircle/rounded-box SDF refraction + RGB dispersion + Fresnel rim, or real SVG `feDisplacementMap` normal-map DOM refraction. Never plain `backdrop-filter: blur()`.
-  - **Liquid Metal / Chrome / Foil:** SDF heightfield, analytical normals, high-contrast studio reflection bands, domain-warped FBM ripples, thin-film iridescence, and pointer ripples. Never flat CSS gradients.
-- **Keep context compact (strong- and weak-vision safe).** Never dump raw HTML or minified JS bundles into context. Leave full artifacts in `.wre/` and pull `<=80`-line slices with `inspect.mjs`.
-- **Fast convergence guardrails.**
-  - Never write throwaway snap/server scripts (`tools/snap.mjs`, manual `http.server` daemons) — use `snapshot.mjs --serve <dir>` and `autotune.mjs --serve <dir>` directly.
-  - Cap verification loops at 2–4 passes for full sites (max 3 passes per isolated component) and report an honest verdict.
-- **Zero external hotlinks or auth bypass.** Vendor images/SVGs/libraries locally; refuse pages behind logins, paywalls, or bot challenges.
+1. **Single-pass lossless truth — never guess sizes, fonts, or scroll motion.** Run `capture-site.mjs` once (~5-10s), inspect compact `<=80`-line slices + visual scroll storyboards, then assemble section by section.
+2. **Exact fonts & locked illustration geometry.** Mount harvested local `.woff2` fonts (`src/styles/fonts.css`), preserve exact `width`/`height`/`aspectRatio`/`objectFit`/`gridColumn` on every image, bento card, and self-contained SVG (`public/assets/svgs/`), and keep `animatedOnScroll` SVGs inline.
+3. **Real dynamic scroll choreography.** Never turn scroll-driven sections into static boxes or teleporting snaps. Match every dynamic section's 5-frame visual storyboard (`scroll-story-NN.png`), pinned sticky heights, SVG `stroke-dashoffset` draws, and WebGL `uScroll` uniforms.
+4. **Embedded `unmake-ui v4` 60fps component craft.** Every WebGL/Canvas or rich UI component uses adaptive DPR scaling, `IntersectionObserver` + `visibilitychange` offscreen pause, compile-once shaders, zero per-frame React re-renders, and real 0ms-captured `:hover`/`:active`/`:focus-visible` states.
+5. **Preview-First UX.** Launch the Vite dev server and deliver the clickable preview link (with the live `?compare=1` Split-Wipe / 50% Onion-Skin pill) in a short plain-English summary — never dump walls of code upfront.
 
 ## Setup
 
 `SCRIPTS` is `scripts/` next to this `SKILL.md`. Install once if `node_modules` is missing:
 
 ```bash
-npm install --prefix "$SCRIPTS"
-node "$SCRIPTS/doctor.mjs"
+npm install --prefix "$SCRIPTS" && node "$SCRIPTS/doctor.mjs"
 ```
 
-Run all commands from the target project root so working artifacts land in `.wre/`.
+Never capture sites behind logins, paywalls, or CAPTCHAs.
 
-## Modes
+## 4-Stage Workflow
 
-| Mode | When to use | Capture command |
-|---|---|---|
-| **Full website** | Rebuild a complete page/route + all embedded components & shaders | `node "$SCRIPTS/capture.mjs" "<url>"` |
-| **Single component** | Extract one hero, card, navbar, shader, glass/metal widget | `node "$SCRIPTS/capture.mjs" "<url>" --selector "<css>"` |
-
-Default stack: **Next.js (App Router + Tailwind)** for full sites, **React + TypeScript + Tailwind** for standalone components (also supports `html | framer | vue | svelte | swiftui | rn-skia | flutter` via `emit.mjs`). If the working directory already has a project, preserve its stack.
-
-## Workflow
-
-### 1. Capture Site Blueprints, Component Catalog & Initial Component IRs
-```bash
-node "$SCRIPTS/capture.mjs" "<url>"
-```
-Add `--viewports desktop,tablet,mobile`, `--theme dark`, or `--selector "<css>"` as needed. `capture.mjs` automatically extracts:
-- Full-page banded PNGs + 900px tiles + computed DOM/CSSOM blueprints (`@keyframes`, `@property`, `:root` vars, full SVG `<filter>` chains)
-- **Component Architecture Catalog** (`.wre/reference/components.json`): repeated React/UI component patterns with inferred props AND optical/shader/3D sub-components
-- Tight reference crops (`.wre/reference/components/<slug>.png`) + initial typed Component IRs (`.wre/components/<slug>.ir.json`)
-
-Inspect the compact overview first:
-```bash
-node "$SCRIPTS/inspect.mjs" summary
-node "$SCRIPTS/inspect.mjs" tokens
-node "$SCRIPTS/inspect.mjs" components
-node "$SCRIPTS/inspect.mjs" sections
-```
-
-### 2. Probe Motion & Run White-Box GPU/DOM Forensics
-Record load animations, loops, scroll-scrub curves, hover/press deltas, pointer-reactive elements, and working widgets:
+### Stage 1 — Single-Pass Warm-Daemon Capture (`~5-10s`)
 
 ```bash
-node "$SCRIPTS/probe.mjs" "<url>" --out .wre/motion/reference
-node "$SCRIPTS/inspect.mjs" motion
+node "$SCRIPTS/capture-site.mjs" "<url>" --out .wre
 ```
 
-Whenever `capture.mjs` reports `canvases > 0`, `webgl=true`, `opticalComponents > 0`, `svgFilters > 0`, or `--selector` mode is active, run `forensics.mjs` to capture the **WebGL1/2 Render-Pass DAG**, **WebGPU WGSL**, **de-bloated `.clean.glsl` shaders**, **Uniform Causality Table** (`clock`, `scroll_reactive`, `pointer_reactive`, `hover`, `press`), small static textures, SVG filter chains, CDP event-listener slices, and enrich `.wre/components/*.ir.json`:
+Extracts in one browser session:
+- Desktop (`1440x900`) & mobile (`390x844`) screenshots + per-section crops
+- Exact `.woff2` font files (`assets/fonts/` + `styles/fonts.css`) + live phrase line-count targets
+- Geometry-locked DOM trees (`dom/section-NN.tree.json`) with bento-safe folding & self-contained SVGs
+- **4-Sensor Scroll Choreography Engine:** Lenis/native/wheel driver, GSAP `ScrollTrigger` & CSS `ScrollTimeline` introspection, full-spectrum property/SVG/canvas scroll deltas, and 5-frame **Visual Scroll Storyboards (`scroll/scroll-story-NN.png`)**
+- Multi-pass WebGL/WebGPU `.clean.glsl` shaders + uniform causality (`time`, `pointer`, `scroll`, `resolution`, `constant`) + 0ms `:hover`/`:active`/`:focus-visible` diffs
+
+### Stage 2 — Zero-Token Project Bootstrap (`scaffold.mjs`)
 
 ```bash
-node "$SCRIPTS/forensics.mjs" "<url>"   # add --selector "<css>" for single-component mode
-node "$SCRIPTS/inspect.mjs" graph
-node "$SCRIPTS/inspect.mjs" shaders
-node "$SCRIPTS/inspect.mjs" ir
+node "$SCRIPTS/scaffold.mjs" --dir .wre --out .
+node "$SCRIPTS/inspect.mjs" plan
+node "$SCRIPTS/inspect.mjs" fonts
+node "$SCRIPTS/inspect.mjs" scroll
 ```
 
-### 3. Zero-Token GPU Autotune & Multi-Target Component Compilation
-Whenever `.wre/components/index.json` lists optical/shader Component IRs (whether embedded on a full website OR isolated via `--selector`), **compile them instead of hand-writing boilerplate**:
+Defaults to **Vite + React + TypeScript + Tailwind** (or preserves an existing Next.js/Astro project), vendors all fonts/SVGs/images/textures into `public/`, copies `src/styles/{fonts,tokens}.css`, emits `SmoothScroll.tsx` (when Lenis/wheel inertia is detected) and dev-only `DevCompareOverlay.tsx`, and writes `.wre/build-plan.json`.
+
+### Stage 3 — Bounded-Context Per-Section Assembly
+
+Work strictly in `.wre/build-plan.json` order (`section 1..N`). For each section `N`, read ONLY:
+1. `node "$SCRIPTS/inspect.mjs" section <N>` + `.wre/dom/section-NN.tree.json`
+2. `.wre/reference/sections/section-NN.png`
+3. `.wre/scroll/scroll-story-NN.png` (if dynamic scroll is flagged!)
+4. `node "$SCRIPTS/inspect.mjs" shaders` / `components` (if the section hosts WebGL or interactive widgets)
+
+Load a specialist craft doc ONLY when relevant:
+- Scroll choreography (pinned tracks, Lenis lerp, SVG stroke-draw, WebGL `uScroll`): [references/scroll-choreography.md](references/scroll-choreography.md)
+- Layout, exact typography & SVG sizing parity: [references/design-craft.md](references/design-craft.md)
+- Multi-pass WebGL/WebGPU & 60fps adaptive DPR: [references/webgl-and-shaders.md](references/webgl-and-shaders.md)
+- Optical glass / liquid metal surfaces: [references/optical-materials.md](references/optical-materials.md)
+
+For custom optical/WebGL sections needing fine visual tuning, run `node "$SCRIPTS/autotune.mjs" --url http://127.0.0.1:5173 --ref-image .wre/reference/sections/section-NN.png --tune "key:lo:hi:init,..."` (~1.5s, 0 LLM tokens).
+
+### Stage 4 — Fast 3-Gate Parity Verification & Live Preview Delivery
+
+Start the dev server (`npm run dev`), then run the ~5s warm-daemon verifier:
 
 ```bash
-# 1. Solve continuous optical/shader floats on local Chromium WebGL2 GPU (~1-3s/component, 0 LLM tokens)
-node "$SCRIPTS/autotune.mjs"
-
-# 2. Compile ALL optical/shader components cleanly (add --use-client for Next.js App Router)
-node "$SCRIPTS/emit.mjs" --all --target react --use-client --out ./src/components/unmade
+node "$SCRIPTS/verify.mjs" http://127.0.0.1:5173 --wre .wre
+node "$SCRIPTS/inspect.mjs" diff
 ```
 
-- For a **single component** target (`react | html | framer | vue | svelte | swiftui | rn-skia | flutter`), run `emit.mjs --ir .wre/components/<slug>.ir.json --target <fmt> --out ./output`.
-- For **bespoke custom shaders / 3D raymarchers** that need uniform tuning against a live build, expose floats in `window.renderAt(t, params)` and run `node "$SCRIPTS/autotune.mjs" --url http://localhost:3000 --selector "#shader-canvas" --ref-image .wre/reference/components/<slug>.png --tune key:lo:hi,...` (or `--serve ./output`)!
+`verify.mjs` enforces 3 machine-checked gates:
+1. **Visual, Media/SVG Sizing & Font Parity:** Per-section OKLab/Sobel/IoU match, explicit `<img>`/`<svg>` dimension drift (`<=18%`), phrase line-count parity, 0 console errors, 0 external hotlinks, 0px horizontal overflow.
+2. **Scroll Choreography Parity:** Drives the exact reference scroll stops and confirms live visual progression across every dynamic section.
+3. **Interactivity & 60fps Runtime:** Smooth FPS, real interactive states, active WebGL draws (`draws > 0`, no shader recompiles on scroll).
 
-### 4. Read Only Relevant References
-- Every build: [references/design-craft.md](references/design-craft.md)
-- Motion, scroll-scrub, hover/press, or widgets: [references/kinematics.md](references/kinematics.md)
-- WebGL, WebGPU, Render-Pass DAG, shaders, or physics: [references/webgl-and-shaders.md](references/webgl-and-shaders.md)
-- Liquid Glass, Liquid Metal, Fluid, Aurora, Holo 3D Card specs: [references/optical-materials.md](references/optical-materials.md)
-- Component architecture & standalone extraction: [references/component-extraction.md](references/component-extraction.md)
-- Before running the verification loop: [references/verification-loop.md](references/verification-loop.md)
-
-### 5. Build Reusable Components & Assemble Sections (Resting State First)
-1. Define global tokens (`:root` variables, palette, font plan with metric-adjusted fallbacks for commercial fonts, radii, shadows, `@keyframes`, `@property`) from `inspect.mjs tokens`.
-2. Copy used assets from `.wre/reference/assets/` and `.wre/reference/svgs/` into `public/assets/` under descriptive names. Never reference `.wre/` from app code.
-3. Implement every repeated UI component identified in `inspect.mjs components` (clean, typed props; scoped styling; reusable across instances).
-4. Work one section at a time (`node "$SCRIPTS/inspect.mjs" section <N>` + `.wre/reference/desktop-tiles/tile-NN.png`):
-   - Mount the compiled optical/shader components from Step 3 directly into their sections, customizing only semantic DOM slots, typography, icons, or bespoke props while keeping `IntersectionObserver` pause and `prefers-reduced-motion`.
-   - Match measured geometry, typography, spacing, and desktop-to-mobile responsive changes.
-   - Keep pure math/physics/shader helpers in testable ESM modules (`node --test`).
-
-### 6. Dual Compare & Fix Loop (Symbolic CSS + Pixel + Optical Zone Diagnostics)
-Snapshot the running app (or `--serve ./output` for standalone components; pass `--render-at 0` to deterministically freeze animated shaders) and compare:
-
-```bash
-node "$SCRIPTS/snapshot.mjs" http://localhost:3000            # or --serve ./output --selector "[data-uui-target]" --render-at 0
-node "$SCRIPTS/compare.mjs" .wre/reference .wre/build --viewport desktop
-node "$SCRIPTS/compare.mjs" .wre/reference .wre/build --viewport mobile
-node "$SCRIPTS/inspect.mjs" diff desktop
-```
-
-- Fix root causes top-to-bottom: sections/content -> shell & heights -> grid & alignment -> typography & wrapping -> assets -> spacing -> surfaces/shadows -> optical/shader zone fixes (`silhouetteIoU`, `rimMae`, `contrastDelta`, `chromaRimDelta`, ranked `fix:` lines).
-- Complete 2–4 compare-and-fix passes (max 3 for standalone components). Confirm `snapshot.json` has `0` console errors, `0` failed requests, `0` external hotlinks, and `0px` horizontal overflow.
-
-### 7. Wire Interactions & Verify Motion Parity
-1. Wire tabs, accordions, carousels, toggles, modals, scroll-scrub curves, hover/press states, pointer-reactive effects, and WebGL scroll/pointer uniforms from `inspect.mjs motion`, `inspect.mjs graph`, and `.wre/forensics/handlers/`.
-2. Support keyboard navigation and `prefers-reduced-motion: reduce`.
-3. Verify against the original probe and confirm the resting visual diff did not regress:
-
-```bash
-node "$SCRIPTS/probe.mjs" http://localhost:3000 --out .wre/motion/build \
-  --against .wre/motion/reference/report.json
-node "$SCRIPTS/probe.mjs" http://localhost:3000 --out .wre/motion/build-reduced --reduced-motion
-```
-
-### 8. Final Checks & Honest Verdict
-Run lint, typecheck, unit tests (`node --test`), and production build. Report:
-- Project/component path(s), stack/target, start command, and compiled/extracted components inventory.
-- Final overall & section-aligned mismatch percentages, `heightDeltaPx`, and optical zone diagnostics (`MAE`, `silhouetteIoU`) per viewport.
-- Motion/widget parity summary and any documented substitutions (fonts, dynamic feeds, missing assets).
-- One honest verdict: `READY`, `READY WITH SUBSTITUTIONS`, `NOT READY`, or `UNVERIFIED`.
+Iterate up to 2 targeted passes on any failing section, then reply in **4 short plain-English lines**:
+1. **Live Preview Link:** `http://127.0.0.1:5173/` (mention the bottom-right **Compare** pill for live Split-Wipe & 50% Onion-Skin against the original).
+2. **What's Interactive & Dynamic:** 1 sentence summarizing scroll animations, shaders, and controls.
+3. **Verification Summary:** Per-section match %, sizing/scroll gates, live FPS, and any honest differences.
+4. **Next Step:** Invite tweaks or clean production build (`npm run build`).
