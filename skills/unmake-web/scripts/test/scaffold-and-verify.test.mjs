@@ -104,6 +104,7 @@ test('scaffold v4 bootstraps Vite+React+TS+Tailwind + DevCompareOverlay, inspect
     assert.equal(existsSync(join(appDir, 'src', 'components', 'DevCompareOverlay.tsx')), true);
     assert.equal(existsSync(join(appDir, 'src', 'styles', 'fonts.css')), true);
     assert.equal(existsSync(join(appDir, 'src', 'styles', 'tokens.css')), true);
+    assert.equal(existsSync(join(appDir, 'public', '__wre_ref', 'sections', 'section-01.png')), true);
     assert.equal(existsSync(join(wreDir, 'build-plan.json')), true);
     const pkg = JSON.parse(await readFile(join(appDir, 'package.json'), 'utf8'));
     assert.ok(pkg.devDependencies.vite, 'default scaffold should use Vite');
@@ -123,6 +124,25 @@ test('scaffold v4 bootstraps Vite+React+TS+Tailwind + DevCompareOverlay, inspect
     assert.equal(passReport.gates.visualAndSizing.passed, true);
     assert.equal(passReport.gates.scrollChoreography.passed, true);
     assert.equal(passReport.gates.interactivityAndPerf.passed, true);
+
+    // 3b. Verify single-section rapid mode (--section 1)
+    const sec1VerifyDir = join(tmp, 'verify-sec1');
+    await execFileAsync(process.execPath, [
+      join(SCRIPTS_DIR, 'verify.mjs'),
+      refSrv.url,
+      '--wre',
+      wreDir,
+      '--section',
+      '1',
+      '--out',
+      sec1VerifyDir,
+    ]);
+    const sec1Report = JSON.parse(await readFile(join(sec1VerifyDir, 'report.json'), 'utf8'));
+    assert.equal(sec1Report.verdict, 'READY');
+    assert.equal(sec1Report.sectionFilter, 1);
+    assert.equal(sec1Report.gates.visualAndSizing.sections.length, 1);
+    assert.equal(sec1Report.gates.visualAndSizing.sections[0].index, 1);
+    assert.equal(sec1Report.gates.scrollChoreography.checks.length, 0);
 
     // 4. Verify broken build (4x shrunk illustration + dead scroll) fails Gate 1 sizing & Gate 2 scroll!
     const failVerifyDir = join(tmp, 'verify-fail');

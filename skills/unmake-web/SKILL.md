@@ -11,11 +11,11 @@ description: >
 metadata:
   author: Pranav (@pranavk429)
   repository: https://github.com/pranavk429/unmake-web
-  version: "4.0.0"
+  version: "4.1.0"
   license: MIT
 ---
 
-# unmake-web v4.0 — Single-Pass Capture + 4-Sensor Scroll Choreography + Live Twin Studio
+# unmake-web v4.1 — Single-Pass Capture + 4-Sensor Scroll Choreography + Live Twin Studio
 
 Recreate any live public website from single-pass lossless `.wre/` browser truth — locking exact fonts, illustration/SVG sizing, complex scroll-driven choreography, 60fps interactive components, and multi-pass shaders.
 
@@ -46,11 +46,11 @@ node "$SCRIPTS/capture-site.mjs" "<url>" --out .wre
 ```
 
 Extracts in one browser session:
-- Desktop (`1440x900`) & mobile (`390x844`) screenshots + per-section crops
+- Desktop (`1440x900`) & mobile (`390x844`) screenshots + per-section plates (safe viewport-clipped plates on ultra-tall `>14,000px` sites)
 - Exact `.woff2` font files (`assets/fonts/` + `styles/fonts.css`) + live phrase line-count targets
-- Geometry-locked DOM trees (`dom/section-NN.tree.json`) with bento-safe folding & self-contained SVGs
-- **4-Sensor Scroll Choreography Engine:** Lenis/native/wheel driver, GSAP `ScrollTrigger` & CSS `ScrollTimeline` introspection, full-spectrum property/SVG/canvas scroll deltas, and 5-frame **Visual Scroll Storyboards (`scroll/scroll-story-NN.png`)**
-- Multi-pass WebGL/WebGPU `.clean.glsl` shaders + uniform causality (`time`, `pointer`, `scroll`, `resolution`, `constant`) + 0ms `:hover`/`:active`/`:focus-visible` diffs
+- Geometry-locked DOM trees (`dom/section-NN.tree.json`) with recursive section unwrapping, `fixedLayers[]` (persistent 3D canvases / floating HUDs), bento-safe folding, self-contained SVGs, and passive `assets.richMedia[]` (`.glb`, `.ktx2`, `.riv`, `.mp4`/`.webm`, Lottie, decoders)
+- **4-Sensor Scroll Choreography Engine:** Viewport-proportional scroll strides, Lenis/native/wheel driver, GSAP `ScrollTrigger` & CSS `ScrollTimeline` introspection, full-spectrum property/SVG/canvas scroll deltas, and up to 8 5-frame **Visual Scroll Storyboards (`scroll/scroll-story-NN.png`)**
+- Multi-pass WebGL/WebGPU `.clean.glsl` shaders + uniform causality (`time`, `pointer`, `scroll`, `resolution`, `constant`) + resilient 0ms `:hover`/`:active`/`:focus-visible` diffs
 
 ### Stage 2 — Zero-Token Project Bootstrap (`scaffold.mjs`)
 
@@ -81,10 +81,11 @@ For custom optical/WebGL sections needing fine visual tuning, run `node "$SCRIPT
 
 ### Stage 4 — Fast 3-Gate Parity Verification & Live Preview Delivery
 
-Start the dev server (`npm run dev`), then run the ~5s warm-daemon verifier:
+Start the dev server (`npm run dev`), then run the ~5s warm-daemon verifier (use `--section <N>` for rapid section-by-section verification on large multi-section sites):
 
 ```bash
-node "$SCRIPTS/verify.mjs" http://127.0.0.1:5173 --wre .wre
+node "$SCRIPTS/verify.mjs" http://127.0.0.1:5173 --wre .wre          # full-site 3-gate check
+node "$SCRIPTS/verify.mjs" http://127.0.0.1:5173 --wre .wre --section 1  # fast single-section check
 node "$SCRIPTS/inspect.mjs" diff
 ```
 

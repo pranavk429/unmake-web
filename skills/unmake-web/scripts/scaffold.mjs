@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Deterministic Zero-Token Project Bootstrapper for unmake-web v4.0 (by Pranav / @pranavk429).
+// Deterministic Zero-Token Project Bootstrapper for unmake-web v4.1 (by Pranav / @pranavk429).
 // Defaults to Vite + React + TypeScript + Tailwind (preserves existing Next.js/Astro/Vite projects).
 // Vendors exact .woff2 fonts, self-contained SVGs, images, textures, emits SmoothScroll.tsx &
 // dev-only DevCompareOverlay.tsx (?compare=1 live Split-Wipe / 50% Onion-Skin / 60fps pill),
@@ -69,6 +69,7 @@ if (existsSync(join(wreDir, 'reference', 'desktop.png'))) {
 if (existsSync(join(wreDir, 'reference', 'mobile.png'))) {
   await copyFile(join(wreDir, 'reference', 'mobile.png'), join(outDir, 'public', '__wre_ref', 'mobile.png'));
 }
+await copyIfExists(join(wreDir, 'reference', 'sections'), join(outDir, 'public', '__wre_ref', 'sections'));
 
 // Copy exact harvested fonts.css & tokens.css
 if (existsSync(join(wreDir, 'styles', 'fonts.css'))) {
@@ -135,10 +136,20 @@ export function SmoothScroll({ lerp = 0.1, children }: { lerp?: number; children
 }
 
 // 3. Emit Dev-Only Live Compare Overlay (?compare=1 — stripped in production builds!)
+const isFullPageRef = site.references?.desktopFullPage !== false;
+const sectionPlates = (site.sections || []).map((s) => ({
+  index: s.index,
+  label: String(s.label || `Section ${s.index}`).slice(0, 28),
+  src: `/__wre_ref/sections/section-${String(s.index).padStart(2, '0')}.png`,
+}));
+
 const devOverlayTsx = `import { useEffect, useState } from 'react';
 
+const IS_FULL_PAGE = ${isFullPageRef};
+const SECTION_PLATES: { index: number; label: string; src: string }[] = ${JSON.stringify(sectionPlates)};
+
 /**
- * Dev-only floating Compare Pill for unmake-web v4.0.
+ * Dev-only floating Compare Pill for unmake-web v4.1.
  * Enable via ?compare=1 or click the unobtrusive bottom-right pill to toggle
  * Scroll-Synced 50% Onion-Skin or Split-Wipe against the original reference screenshot.
  * Automatically renders nothing in production builds.
@@ -150,6 +161,7 @@ export function DevCompareOverlay() {
     return new URLSearchParams(window.location.search).get('compare') === '1' ? 'onion' : 'off';
   });
   const [wipePct, setWipePct] = useState(50);
+  const [plate, setPlate] = useState<string>('/__wre_ref/desktop.png');
   const [fps, setFps] = useState(60);
 
   useEffect(() => {
@@ -176,10 +188,10 @@ export function DevCompareOverlay() {
     <>
       {mode !== 'off' && (
         <img
-          src="/__wre_ref/desktop.png"
+          src={IS_FULL_PAGE ? '/__wre_ref/desktop.png' : plate}
           alt="Reference Overlay"
           style={{
-            position: 'absolute',
+            position: IS_FULL_PAGE ? 'absolute' : 'fixed',
             top: 0,
             left: '50%',
             transform: 'translateX(-50%)',
@@ -213,6 +225,25 @@ export function DevCompareOverlay() {
         }}
       >
         <span style={{ color: '#6ee7b7', fontFamily: 'ui-monospace, monospace' }}>{fps} fps</span>
+        {!IS_FULL_PAGE && mode !== 'off' && SECTION_PLATES.length > 0 && (
+          <select
+            value={plate}
+            onChange={(e) => setPlate(e.target.value)}
+            style={{
+              background: 'rgba(255,255,255,0.08)',
+              color: '#e2e8f0',
+              border: '1px solid rgba(255,255,255,0.16)',
+              borderRadius: 999,
+              padding: '3px 8px',
+              fontSize: 11,
+            }}
+          >
+            <option value="/__wre_ref/desktop.png">Top plate</option>
+            {SECTION_PLATES.map((p) => (
+              <option key={p.index} value={p.src}>Sec {p.index}: {p.label}</option>
+            ))}
+          </select>
+        )}
         {mode === 'wipe' && (
           <input
             type="range"
@@ -320,7 +351,7 @@ if (!hasHostProject) {
 // 5. Write .wre/build-plan.json for bounded-context section-by-section assembly
 const dynamicByIdx = new Map((site.scroll?.dynamicSections || []).map((d) => [d.sectionIndex, d]));
 const buildPlan = {
-  version: '4.0',
+  version: '4.1',
   sourceUrl: site.sourceUrl,
   title: site.title,
   stack: hasHostProject ? 'host-preserved' : 'vite-react-ts-tailwind',

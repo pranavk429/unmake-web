@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Compact <=80-Line Forensics, Build-Plan & Verification Inspector for unmake-web v4.0 (by Pranav / @pranavk429).
+// Compact <=80-Line Forensics, Build-Plan & Verification Inspector for unmake-web v4.1 (by Pranav / @pranavk429).
 import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
@@ -70,10 +70,13 @@ if (slice === 'diff') {
 } else {
   const site = await readJson(join(baseDir, 'site.json'));
   if (slice === 'summary') {
+    const fixed = site.fixedLayers || [];
+    const rich = site.assets?.richMedia || [];
+    const fpTag = site.references?.desktopFullPage === false ? ' [ultra-tall plate mode]' : '';
     push(`Site v${site.version}: ${site.title} (${site.sourceUrl})`);
-    push(`DocHeight: ${site.docHeight}px | Bg: ${site.pageBackground} | Sections: ${site.sections.length}`);
+    push(`DocHeight: ${site.docHeight}px${fpTag} | Bg: ${site.pageBackground} | Sections: ${site.sections.length} | FixedLayers: ${fixed.length}`);
     push(`Fonts: ${site.typography.usedFamilies.join(', ')} (${site.typography.harvestedFonts.length} .woff2 harvested)`);
-    push(`Assets: ${site.assets.svgs.length} self-contained SVG(s), ${site.assets.images.length} image(s)`);
+    push(`Assets: ${site.assets.svgs.length} self-contained SVG(s), ${site.assets.images.length} image(s), ${rich.length} richMedia`);
     push(`Scroll: driver=${site.scroll.driver} lenis=${site.scroll.hasLenis} gsap=${site.scroll.gsapTriggers.length} dynamic=${site.scroll.dynamicSections.length}`);
     push(`GPU: ${site.gpu.shaders.length} shader(s), ${site.gpu.passes.length} pass(es)`);
   } else if (slice === 'section') {
@@ -88,13 +91,22 @@ if (slice === 'diff') {
       for (const t of dyn.tracks.slice(0, 8)) push(`  Track ${t.selector}: [${t.channels.join(', ')}]`);
     }
   } else if (slice === 'scroll') {
-    push(`Scroll Driver: ${site.scroll.driver} | Lenis: ${site.scroll.hasLenis} | maxScroll: ${site.scroll.maxScroll}px`);
+    const fixed = site.fixedLayers || [];
+    const rich = site.assets?.richMedia || [];
+    push(`Scroll Driver: ${site.scroll.driver} | Lenis: ${site.scroll.hasLenis} | maxScroll: ${site.scroll.maxScroll}px | FixedLayers: ${fixed.length} | RichMedia: ${rich.length}`);
+    for (const f of fixed.slice(0, 6)) {
+      push(`  Fixed [${f.tag}] ${f.selector} (${f.rect.width}x${f.rect.height}px z=${f.zIndex}${f.hasCanvas ? ' CANVAS' : ''})`);
+    }
+    if (rich.length > 0) {
+      const counts = rich.reduce((acc, r) => ((acc[r.kind] = (acc[r.kind] || 0) + 1), acc), {});
+      push(`  RichMedia kinds: ${Object.entries(counts).map(([k, v]) => `${k}=${v}`).join(', ')}`);
+    }
     for (const g of site.scroll.gsapTriggers || []) {
       push(`  GSAP Trigger #${g.triggerId || g.triggerTag}: start=${g.start} end=${g.end} pin=${g.pin} scrub=${g.scrub}`);
     }
     for (const d of site.scroll.dynamicSections || []) {
       push(`  Dynamic Section #${d.sectionIndex} (${d.label}) -> ${d.storyboardFile}`);
-      for (const t of d.tracks.slice(0, 6)) push(`    ${t.selector}: [${t.channels.join(', ')}]`);
+      for (const t of d.tracks.slice(0, 5)) push(`    ${t.selector}: [${t.channels.join(', ')}]`);
     }
   } else if (slice === 'fonts') {
     push(`Families: ${site.typography.usedFamilies.join(', ')}`);

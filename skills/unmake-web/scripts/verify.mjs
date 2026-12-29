@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Fast Warm-Daemon 3-Gate Website Parity Verifier for unmake-web v4.0 (by Pranav / @pranavk429).
+// Fast Warm-Daemon 3-Gate Website Parity Verifier for unmake-web v4.1 (by Pranav / @pranavk429).
 // Gate 1: Per-Section Perceptual Visual Match (OKLab+Sobel+IoU) + Explicit SVG/Img Size Drift +
 //         Phrase Line-Count Parity + 0 Console Errors + 0 External Hotlinks + 0px Horizontal Overflow
 // Gate 2: Scroll Choreography Parity (drives reference scroll stops & asserts live visual progression)
@@ -20,10 +20,11 @@ Fast ~4-6s 3-Gate Parity Verifier using the warm browser daemon:
   Gate 3: 60fps Scroll Performance, Real Click/Hover Interactivity, and Active WebGL Execution
 
 Options:
-  --wre <dir>    WRE capture directory (default: .wre)
-  --out <dir>    Verify output directory (default: .wre/verify)
-  --strict       Exit non-zero unless verdict is READY
-  -h, --help     Show this help
+  --wre <dir>      WRE capture directory (default: .wre)
+  --out <dir>      Verify output directory (default: .wre/verify)
+  --section <N>    Verify a single 1-based section index rapidly
+  --strict         Exit non-zero unless verdict is READY
+  -h, --help       Show this help
 `;
 
 const { values, positionals } = parseArgs({
@@ -31,6 +32,7 @@ const { values, positionals } = parseArgs({
   options: {
     wre: { type: 'string', default: '.wre' },
     out: { type: 'string', default: '.wre/verify' },
+    section: { type: 'string' },
     strict: { type: 'boolean', default: false },
     help: { type: 'boolean', short: 'h', default: false },
   },
@@ -39,6 +41,11 @@ const { values, positionals } = parseArgs({
 if (values.help || positionals.length === 0) {
   console.log(HELP);
   process.exit(values.help ? 0 : 1);
+}
+
+const targetSection = values.section !== undefined ? Number(values.section) : null;
+if (targetSection !== null && (!Number.isInteger(targetSection) || targetSection < 1)) {
+  fail('--section must be a positive integer (1-based section index)');
 }
 
 const buildUrl = parseHttpUrl(positionals[0], 'Build URL');
@@ -99,12 +106,23 @@ try {
   });
 
   // ─── GATE 1: VISUAL, MEDIA/SVG SIZING, PHRASE LINE-COUNT, OVERFLOW, HEALTH ───
-  const desktopBuf = await page.screenshot({ fullPage: true });
+  const isUltraTall = site.references?.desktopFullPage === false || (site.docHeight || 0) > 14000;
   const refDesktopPath = join(wreDir, site.references.desktop);
-  const fullDesktopCmp = existsSync(refDesktopPath) ? await comparePerceptual(refDesktopPath, desktopBuf) : null;
+  let fullDesktopCmp = null;
+  if (!isUltraTall && targetSection === null && existsSync(refDesktopPath)) {
+    const desktopBuf = await page.screenshot({ fullPage: true });
+    fullDesktopCmp = await comparePerceptual(refDesktopPath, desktopBuf);
+  }
+
+  const targetSections = targetSection !== null
+    ? (site.sections || []).filter((s) => s.index === targetSection)
+    : (site.sections || []).slice(0, 16);
+  if (targetSection !== null && targetSections.length === 0) {
+    fail(`Section ${targetSection} not found in site.json`);
+  }
 
   const sectionScores = [];
-  for (const sec of (site.sections || []).slice(0, 12)) {
+  for (const sec of targetSections) {
     const refSecPath = join(wreDir, sec.screenshotFile);
     if (!existsSync(refSecPath)) continue;
     const loc = page.locator(sec.selector).first();
@@ -112,7 +130,22 @@ try {
       sectionScores.push({ index: sec.index, label: sec.label, matchScore: 0, missing: true });
       continue;
     }
-    const secBuf = await loc.screenshot().catch(() => null);
+    let secBuf = null;
+    if ((sec.rect?.height || 0) > 3200) {
+      await page.evaluate(async (y) => {
+        const lenis = window.lenis || window.__lenis;
+        if (lenis?.scrollTo) lenis.scrollTo(y, { immediate: true });
+        else {
+          window.scrollTo({ top: y, behavior: 'instant' });
+          window.dispatchEvent(new Event('scroll'));
+        }
+        window.ScrollTrigger?.update?.();
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      }, Math.max(0, sec.rect?.y || 0));
+      secBuf = await page.screenshot().catch(() => null);
+    } else {
+      secBuf = await loc.screenshot({ timeout: 10000 }).catch(() => null);
+    }
     if (!secBuf) continue;
     const cmp = await comparePerceptual(refSecPath, secBuf);
     const compFile = join(outDir, `comparison-${pad2(sec.index)}.png`);
@@ -175,7 +208,8 @@ try {
 
   // ─── GATE 2: SCROLL CHOREOGRAPHY PARITY ───
   const scrollChecks = [];
-  for (const dyn of site.scroll?.dynamicSections || []) {
+  const dynList = (site.scroll?.dynamicSections || []).filter((d) => targetSection === null || d.sectionIndex === targetSection);
+  for (const dyn of dynList) {
     const stops = dyn.stops && dyn.stops.length >= 2 ? [dyn.stops[0], dyn.stops[Math.floor(dyn.stops.length / 2)], dyn.stops[dyn.stops.length - 1]] : [];
     if (stops.length < 2) continue;
     const stopShots = [];
@@ -244,8 +278,9 @@ try {
   const verdict = allPassed ? 'READY' : 'NOT READY';
 
   const report = {
-    version: '4.0',
+    version: '4.1',
     verdict,
+    sectionFilter: targetSection,
     verifiedAt: new Date().toISOString(),
     buildUrl: buildUrl.href,
     gates: {

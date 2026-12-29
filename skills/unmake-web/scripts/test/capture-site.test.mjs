@@ -149,10 +149,10 @@ const DYNAMIC_SITE_HTML = `<!DOCTYPE html>
         void main() { vUv = aPos * 0.5 + 0.5; gl_Position = vec4(aPos, 0.0, 1.0); }\`;
       const fs = \`#version 300 es
         precision highp float; in vec2 vUv;
-        uniform float uTime; uniform float uScroll;
+        uniform float uTime; uniform float uScroll; uniform mat4 uModel;
         out vec4 outColor;
         void main() {
-          float band = 0.5 + 0.5 * sin(vUv.x * 8.0 + uScroll * 6.2831 + uTime * 1.2);
+          float band = 0.5 + 0.5 * sin(vUv.x * 8.0 + uScroll * 6.2831 + uTime * 1.2 + uModel[0][0] * 0.001);
           outColor = vec4(0.1 + uScroll * 0.7, 0.3 + band * 0.5, 0.9 - uScroll * 0.4, 1.0);
         }\`;
       const mk = (t, s) => { const sh = gl.createShader(t); gl.shaderSource(sh, s); gl.compileShader(sh); return sh; };
@@ -168,12 +168,15 @@ const DYNAMIC_SITE_HTML = `<!DOCTYPE html>
       gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
       const uTime = gl.getUniformLocation(p, 'uTime');
       const uScroll = gl.getUniformLocation(p, 'uScroll');
+      const uModel = gl.getUniformLocation(p, 'uModel');
+      const ident = new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]);
       const t0 = performance.now();
       (function tick(now) {
         gl.viewport(0, 0, canvas.width, canvas.height);
         gl.useProgram(p);
         gl.uniform1f(uTime, (now - t0) * 0.001);
         gl.uniform1f(uScroll, scrollProg);
+        gl.uniformMatrix4fv(uModel, false, ident);
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
         requestAnimationFrame(tick);
       })(performance.now());
@@ -219,7 +222,7 @@ test('capture-site v4 performs single-pass extraction: 4-sensor scroll storyboar
     assert.equal(existsSync(join(outDir, 'reference', 'mobile.png')), true);
 
     const site = JSON.parse(await readFile(join(outDir, 'site.json'), 'utf8'));
-    assert.equal(site.version, '4.0');
+    assert.ok(/^4\.\d+/.test(site.version), `expected v4.x version, got ${site.version}`);
     assert.ok(site.sections.length >= 4, `expected >=4 sections, got ${site.sections.length}`);
 
     // Geometry-locked DOM preserves width/height/gridColumn & never collapses asymmetric bento cards
@@ -252,6 +255,125 @@ test('capture-site v4 performs single-pass extraction: 4-sensor scroll storyboar
     // 0ms CSS.forcePseudoState interactive states captured on nav CTA
     const hoverItem = site.interactiveStates.find((x) => x.selector.includes('nav-cta') || x.hover?.backgroundColor);
     assert.ok(hoverItem && hoverItem.hover.backgroundColor, 'should capture 0ms :hover backgroundColor diff');
+  } finally {
+    await fixture.close();
+    await rm(tmp, { recursive: true, force: true });
+    await shutdownDaemon();
+  }
+});
+
+const COMPLEX_SPA_HTML = `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>v4.1 Complex SPA & Nested Scroll Fixture</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #070a12; color: #f8fafc; font-family: system-ui, sans-serif; }
+  #fixed-stage { position: fixed; inset: 0; z-index: 1; pointer-events: none; }
+  #fixed-stage canvas { width: 100%; height: 100%; display: block; }
+  #fixed-hud {
+    position: fixed; top: 16px; right: 20px; z-index: 50;
+    padding: 10px 16px; border-radius: 999px; background: rgba(15,23,42,0.85);
+    display: flex; gap: 10px; align-items: center;
+  }
+  .spa-btn {
+    padding: 8px 14px; border-radius: 999px; border: 1px solid #38bdf8;
+    background: #0f172a; color: #f8fafc; cursor: pointer;
+  }
+  .spa-btn:hover { background: #38bdf8; color: #070a12; }
+  #wrapper-sibling { height: 60px; padding: 16px 32px; position: relative; z-index: 5; }
+  #main-content { position: relative; z-index: 5; }
+  #main-content > section { height: 820px; padding: 64px 48px; border-bottom: 1px solid rgba(255,255,255,0.08); }
+</style>
+</head>
+<body>
+  <div id="fixed-stage" aria-label="Persistent 3D Stage"><canvas width="400" height="300"></canvas></div>
+  <nav id="fixed-hud" aria-label="Floating HUD">
+    <button id="ephemeral-btn" class="spa-btn" type="button">Hydrating CTA</button>
+    <button id="stable-cta" class="spa-btn" type="button">Explore</button>
+  </nav>
+  <main>
+    <div id="wrapper-sibling">Announcement Ribbon</div>
+    <div id="main-content">
+      <section id="chap-1"><h1>Chapter One</h1><p>Nested inside giant main-content wrapper.</p></section>
+      <section id="chap-2"><h2>Chapter Two</h2><p>Second unwrapped section.</p></section>
+      <section id="chap-3"><h2>Chapter Three</h2><p>Third unwrapped section.</p></section>
+      <section id="chap-4"><h2>Chapter Four</h2><p>Fourth unwrapped section.</p></section>
+    </div>
+  </main>
+  <script>
+    // Trigger rich-media network fetches (3D glb, ktx2 texture, Rive)
+    fetch('/assets/scene.glb').catch(() => {});
+    fetch('/assets/hero.ktx2').catch(() => {});
+    fetch('/assets/anim.riv').catch(() => {});
+
+    // Simulate SPA hydration replacing/removing a DOM node mid-CDP capture
+    new MutationObserver(() => {
+      const el = document.getElementById('ephemeral-btn');
+      if (el) el.remove();
+    }).observe(document.head, { childList: true });
+  </script>
+</body>
+</html>`;
+
+async function startSpaFixture() {
+  const srv = createServer((req, res) => {
+    if (req.url === '/assets/scene.glb') {
+      res.writeHead(200, { 'Content-Type': 'model/gltf-binary' });
+      return res.end(Buffer.from('glTF'));
+    }
+    if (req.url === '/assets/hero.ktx2') {
+      res.writeHead(200, { 'Content-Type': 'image/ktx2' });
+      return res.end(Buffer.from('KTX2'));
+    }
+    if (req.url === '/assets/anim.riv') {
+      res.writeHead(200, { 'Content-Type': 'application/octet-stream' });
+      return res.end(Buffer.from('RIVE'));
+    }
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    res.end(COMPLEX_SPA_HTML);
+  });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  return { url: `http://127.0.0.1:${srv.address().port}/`, close: () => new Promise((r) => srv.close(r)) };
+}
+
+test('capture-site v4.1 unwraps giant nested section wrappers, survives SPA DOM node removal, catalogs fixedLayers and richMedia', async () => {
+  const fixture = await startSpaFixture();
+  const tmp = await mkdtemp(join(tmpdir(), 'wre-v41-spa-'));
+  try {
+    const outDir = join(tmp, '.wre');
+    await execFileAsync(process.execPath, [CAPTURE_SITE, fixture.url, '--allow-local', '--no-mobile', '--no-assets', '--out', outDir]);
+
+    const site = JSON.parse(await readFile(join(outDir, 'site.json'), 'utf8'));
+    assert.equal(site.version, '4.1');
+
+    // 1. Recursive section unwrapping: all 4 nested <section>s inside #main-content must be unwrapped
+    const secIds = site.sections.map((s) => s.selector);
+    for (const id of ['#chap-1', '#chap-2', '#chap-3', '#chap-4']) {
+      assert.ok(secIds.includes(id), `expected unwrapped section ${id} in ${JSON.stringify(secIds)}`);
+    }
+
+    // 2. CDP resilience: ephemeral-btn disappeared mid-capture without crashing, and stable-cta hover was captured
+    const stableHover = site.interactiveStates.find((x) => x.selector.includes('stable-cta'));
+    assert.ok(stableHover?.hover?.backgroundColor, 'expected stable-cta hover state after surviving ephemeral node removal');
+
+    // 3. Fixed-layer catalog
+    assert.ok(Array.isArray(site.fixedLayers) && site.fixedLayers.length >= 2, `expected >=2 fixedLayers, got ${JSON.stringify(site.fixedLayers)}`);
+    const stage = site.fixedLayers.find((f) => f.selector === '#fixed-stage');
+    assert.ok(stage && stage.hasCanvas === true, 'expected #fixed-stage fixed layer with hasCanvas=true');
+    const hud = site.fixedLayers.find((f) => f.selector === '#fixed-hud');
+    assert.ok(hud && Number(hud.zIndex) === 50, 'expected #fixed-hud fixed layer with zIndex=50');
+
+    // 4. Passive rich-media network catalog
+    assert.ok(Array.isArray(site.assets.richMedia), 'expected assets.richMedia array');
+    const kinds = new Set(site.assets.richMedia.map((m) => m.kind));
+    assert.ok(kinds.has('glb'), `expected glb in richMedia: ${JSON.stringify(site.assets.richMedia)}`);
+    assert.ok(kinds.has('ktx2'), `expected ktx2 in richMedia: ${JSON.stringify(site.assets.richMedia)}`);
+    assert.ok(kinds.has('rive'), `expected rive in richMedia: ${JSON.stringify(site.assets.richMedia)}`);
+
+    // 5. references.desktopFullPage explicitly recorded
+    assert.equal(site.references.desktopFullPage, true);
   } finally {
     await fixture.close();
     await rm(tmp, { recursive: true, force: true });

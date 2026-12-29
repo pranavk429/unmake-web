@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Single-Pass Warm-Daemon Website Extractor with 4-Sensor Scroll Choreography Engine,
 // Exact .woff2 Font Harvest, Geometry-Locked DOM/SVG Extraction, Multi-Pass GPU Causality,
-// and 0ms Pseudo-State Diffing for unmake-web v4.0 (by Pranav / @pranavk429).
+// and 0ms Pseudo-State Diffing for unmake-web v4.1 (by Pranav / @pranavk429).
 import { mkdir, writeFile } from 'node:fs/promises';
 import { basename, extname, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
@@ -220,16 +220,22 @@ function installPreloadHooks() {
       const orig = proto[fn];
       if (!orig) continue;
       proto[fn] = function (loc, ...vals) {
-        setU(loc, ar === 1 ? vals[0] : vals.slice(0, ar));
+        try {
+          setU(loc, ar === 1 ? vals[0] : vals.slice(0, ar));
+        } catch {}
         return orig.call(this, loc, ...vals);
       };
     }
     for (const fn of ['uniform1fv', 'uniform2fv', 'uniform3fv', 'uniform4fv', 'uniformMatrix3fv', 'uniformMatrix4fv']) {
       const orig = proto[fn];
       if (!orig) continue;
-      proto[fn] = function (loc, v) {
-        setU(loc, Array.isArray(v) || ArrayBuffer.isView(v) ? Array.from(v).slice(0, 16) : v);
-        return orig.call(this, loc, v);
+      const isMat = fn.includes('Matrix');
+      proto[fn] = function (loc, ...args) {
+        try {
+          const v = isMat ? args[1] : args[0];
+          setU(loc, Array.isArray(v) || ArrayBuffer.isView(v) ? Array.from(v).slice(0, 16) : v);
+        } catch {}
+        return orig.call(this, loc, ...args);
       };
     }
     for (const dfn of ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced']) {
@@ -327,6 +333,22 @@ function camel(k) {
   return k.replace(/-([a-z])/g, (_, c) => c.toUpperCase());
 }
 
+function classifyRichMedia(url, mimeType = '') {
+  const u = String(url || '').toLowerCase();
+  const m = String(mimeType || '').toLowerCase();
+  const path = u.split(/[?#]/)[0];
+  if (path.endsWith('.glb') || m.includes('gltf-binary')) return 'glb';
+  if (path.endsWith('.gltf') || m.includes('gltf+json')) return 'gltf';
+  if (path.endsWith('.ktx2') || m.includes('ktx2')) return 'ktx2';
+  if (path.endsWith('.hdr') || path.endsWith('.exr')) return 'hdr';
+  if (path.endsWith('.riv')) return 'rive';
+  if (path.endsWith('.mp4') || m.includes('video/mp4')) return 'video-mp4';
+  if (path.endsWith('.webm') || m.includes('video/webm')) return 'video-webm';
+  if (path.endsWith('.lottie') || (/lottie/.test(path) && path.endsWith('.json'))) return 'lottie';
+  if (/(?:draco|basis|rive).*(?:\.wasm|\.js)$|(?:draco_decoder|basis_transcoder)/.test(path)) return 'decoder';
+  return null;
+}
+
 async function stitchStoryboard(frameBuffers, outPath) {
   if (frameBuffers.length === 0) return null;
   const tileW = 320;
@@ -362,6 +384,7 @@ async function run() {
   const cdp = await context.newCDPSession(page);
 
   const fontRequests = new Map();
+  const richMediaMap = new Map();
   await cdp.send('Network.enable');
   await cdp.send('DOM.enable');
   await cdp.send('CSS.enable');
@@ -371,6 +394,10 @@ async function run() {
     const { requestId, response, type } = ev;
     if (type === 'Font' || /font\/|\.woff2?(?:$|\?)|\.ttf(?:$|\?)/i.test(`${response.mimeType} ${response.url}`)) {
       fontRequests.set(requestId, { url: response.url, mimeType: response.mimeType, done: false });
+    }
+    const kind = classifyRichMedia(response.url, response.mimeType);
+    if (kind && richMediaMap.size < 40 && !richMediaMap.has(response.url)) {
+      richMediaMap.set(response.url, { kind, url: response.url, mimeType: response.mimeType || '' });
     }
   });
   cdp.on('Network.loadingFinished', (ev) => {
@@ -428,14 +455,16 @@ async function run() {
         return cs.display !== 'none' && cs.visibility !== 'hidden';
       };
 
-      // Ordered top-level sections
+      // Ordered top-level sections with recursive unwrapping for giant wrappers
+      const vh = window.innerHeight || 900;
+      const isFixed = (el) => getComputedStyle(el).position === 'fixed';
       const main = document.querySelector('main') || document.body;
       const secEls = [];
       const hdr = document.querySelector('body > header, #__next header, #root header, header');
-      if (hdr && isVis(hdr) && !main.contains(hdr)) secEls.push(hdr);
+      if (hdr && isVis(hdr) && !isFixed(hdr) && !main.contains(hdr)) secEls.push(hdr);
       const kidsOf = (c) =>
         [...c.children].filter((el) => {
-          if (!isVis(el) || SKIP_TAGS.has(el.tagName.toLowerCase())) return false;
+          if (!isVis(el) || isFixed(el) || SKIP_TAGS.has(el.tagName.toLowerCase())) return false;
           const r = el.getBoundingClientRect();
           return r.height >= 24 && r.width >= 100;
         });
@@ -447,8 +476,55 @@ async function run() {
       }
       secEls.push(...kidsOf(root));
       const ftr = document.querySelector('body > footer, footer');
-      if (ftr && isVis(ftr) && !secEls.some((n) => n === ftr || n.contains(ftr))) secEls.push(ftr);
-      const uniqueSecs = [...new Set(secEls)].slice(0, 24);
+      if (ftr && isVis(ftr) && !isFixed(ftr) && !secEls.some((n) => n === ftr || n.contains(ftr))) secEls.push(ftr);
+
+      const unwrapSection = (el, depth = 0) => {
+        if (depth >= 4) return [el];
+        const r = el.getBoundingClientRect();
+        if (r.height <= vh * 3) return [el];
+        const kids = [...el.children].filter((c) => {
+          if (!isVis(c) || isFixed(c) || SKIP_TAGS.has(c.tagName.toLowerCase())) return false;
+          const cr = c.getBoundingClientRect();
+          if (cr.width < 100) return false;
+          const t = c.tagName.toLowerCase();
+          return t === 'section' || t === 'article' || cr.height >= 180;
+        });
+        if (kids.length >= 3) return kids.flatMap((c) => unwrapSection(c, depth + 1));
+        if (kids.length === 1 && !['SECTION', 'ARTICLE', 'HEADER', 'FOOTER'].includes(kids[0].tagName)) {
+          const inner = unwrapSection(kids[0], depth + 1);
+          if (inner.length >= 3) return inner;
+        }
+        return [el];
+      };
+      const uniqueSecs = [...new Set(secEls.flatMap((el) => unwrapSection(el, 0)))].slice(0, 32);
+
+      // Catalog visible position: fixed layers (persistent 3D stages, floating nav HUDs)
+      const fixedLayers = [];
+      const seenFixed = new Set();
+      for (const el of document.querySelectorAll('body *')) {
+        if (fixedLayers.length >= 24) break;
+        const tag = el.tagName.toLowerCase();
+        if (SKIP_TAGS.has(tag) || !isVis(el)) continue;
+        const cs = getComputedStyle(el);
+        if (cs.position !== 'fixed') continue;
+        const r = el.getBoundingClientRect();
+        if (r.width < 16 || r.height < 16) continue;
+        const sel = selectorOf(el);
+        if (!sel || seenFixed.has(sel)) continue;
+        seenFixed.add(sel);
+        const label = (el.getAttribute('aria-label') || el.id || el.querySelector('h1,h2,h3,a,button')?.innerText || tag)
+          .replace(/\s+/g, ' ')
+          .trim()
+          .slice(0, 48);
+        fixedLayers.push({
+          selector: sel,
+          tag,
+          rect: { x: Math.round(r.left), y: Math.round(r.top), width: Math.round(r.width), height: Math.round(r.height) },
+          hasCanvas: tag === 'canvas' || Boolean(el.querySelector('canvas')),
+          zIndex: cs.zIndex,
+          label,
+        });
+      }
 
       const svgs = [];
       const images = [];
@@ -689,6 +765,7 @@ async function run() {
         pageBackground: getComputedStyle(document.body).backgroundColor || '#080b12',
         docHeight: Math.max(document.documentElement.scrollHeight, document.body?.scrollHeight || 0),
         sections,
+        fixedLayers,
         svgs,
         images,
         mediaSizes,
@@ -731,41 +808,50 @@ async function run() {
       await writeFile(join(outDir, 'styles', 'fonts.css'), '/* System fonts detected — no external webfont binaries required */\n', 'utf8');
     }
 
-    // 3. 0ms CSS.forcePseudoState on top interactive elements (zero sleeps!)
+    // 3. 0ms CSS.forcePseudoState on top interactive elements (resilient to SPA hydration DOM swaps)
     const interactiveStates = [];
-    const { root: docRoot } = await cdp.send('DOM.getDocument', { depth: 1 });
-    await page.evaluate(() => {
-      const s = document.createElement('style');
-      s.id = '__wre_zero_t';
-      s.textContent = '*, *::before, *::after { transition-duration: 0s !important; transition-delay: 0s !important; }';
-      document.head.appendChild(s);
-    });
-    try {
-      for (const item of extracted.interactiveSelectors.slice(0, 10)) {
-        const q = await cdp.send('DOM.querySelector', { nodeId: docRoot.nodeId, selector: item.selector }).catch(() => null);
-        if (!q?.nodeId) continue;
-        const readMap = async () => {
-          const { computedStyle } = await cdp.send('CSS.getComputedStyleForNode', { nodeId: q.nodeId });
-          const m = {};
-          for (const p of computedStyle || []) if (PSEUDO_PROPS.includes(p.name)) m[p.name] = p.value;
-          return m;
-        };
-        const base = await readMap();
-        const entry = { ...item, hover: {}, active: {}, focusVisible: {} };
-        for (const [key, list] of [['hover', ['hover']], ['active', ['active']], ['focusVisible', ['focus-visible']]]) {
-          await cdp.send('CSS.forcePseudoState', { nodeId: q.nodeId, forcedPseudoClasses: list });
-          const forced = await readMap();
-          for (const p of PSEUDO_PROPS) {
-            if (forced[p] !== undefined && forced[p] !== base[p]) entry[key][camel(p)] = forced[p];
-          }
+    const docRes = await cdp.send('DOM.getDocument', { depth: 1 }).catch(() => null);
+    const docRoot = docRes?.root;
+    if (docRoot?.nodeId) {
+      await page.evaluate(() => {
+        const s = document.createElement('style');
+        s.id = '__wre_zero_t';
+        s.textContent = '*, *::before, *::after { transition-duration: 0s !important; transition-delay: 0s !important; }';
+        document.head.appendChild(s);
+      }).catch(() => {});
+      try {
+        for (const item of extracted.interactiveSelectors.slice(0, 10)) {
+          try {
+            const q = await cdp.send('DOM.querySelector', { nodeId: docRoot.nodeId, selector: item.selector }).catch(() => null);
+            if (!q?.nodeId) continue;
+            const readMap = async () => {
+              const res = await cdp.send('CSS.getComputedStyleForNode', { nodeId: q.nodeId }).catch(() => null);
+              if (!res?.computedStyle) return null;
+              const m = {};
+              for (const p of res.computedStyle) if (PSEUDO_PROPS.includes(p.name)) m[p.name] = p.value;
+              return m;
+            };
+            const base = await readMap();
+            if (!base) continue;
+            const entry = { ...item, hover: {}, active: {}, focusVisible: {} };
+            for (const [key, list] of [['hover', ['hover']], ['active', ['active']], ['focusVisible', ['focus-visible']]]) {
+              const ok = await cdp.send('CSS.forcePseudoState', { nodeId: q.nodeId, forcedPseudoClasses: list }).then(() => true).catch(() => false);
+              if (!ok) break;
+              const forced = await readMap();
+              if (!forced) break;
+              for (const p of PSEUDO_PROPS) {
+                if (forced[p] !== undefined && forced[p] !== base[p]) entry[key][camel(p)] = forced[p];
+              }
+            }
+            await cdp.send('CSS.forcePseudoState', { nodeId: q.nodeId, forcedPseudoClasses: [] }).catch(() => {});
+            if (Object.keys(entry.hover).length || Object.keys(entry.active).length || Object.keys(entry.focusVisible).length) {
+              interactiveStates.push(entry);
+            }
+          } catch {}
         }
-        await cdp.send('CSS.forcePseudoState', { nodeId: q.nodeId, forcedPseudoClasses: [] });
-        if (Object.keys(entry.hover).length || Object.keys(entry.active).length || Object.keys(entry.focusVisible).length) {
-          interactiveStates.push(entry);
-        }
+      } finally {
+        await page.evaluate(() => document.getElementById('__wre_zero_t')?.remove()).catch(() => {});
       }
-    } finally {
-      await page.evaluate(() => document.getElementById('__wre_zero_t')?.remove()).catch(() => {});
     }
 
     // 4. 4-SENSOR SCROLL CHOREOGRAPHY ENGINE + GPU UNIFORM CAUSALITY
@@ -841,12 +927,13 @@ async function run() {
       };
 
       const selectorOf = (el) => {
-        if (el.id) return `#${el.id}`;
+        if (el.id && /^[A-Za-z_][\w-]*$/.test(el.id)) return `#${CSS.escape(el.id)}`;
         const p = el.parentElement;
         const tag = el.tagName.toLowerCase();
         if (!p) return tag;
         const same = [...p.children].filter((c) => c.tagName === el.tagName);
-        return `${p.id ? `#${p.id} > ` : ''}${tag}${same.length > 1 ? `:nth-of-type(${same.indexOf(el) + 1})` : ''}`;
+        const pPrefix = p.id && /^[A-Za-z_][\w-]*$/.test(p.id) ? `#${CSS.escape(p.id)} > ` : '';
+        return `${pPrefix}${tag}${same.length > 1 ? `:nth-of-type(${same.indexOf(el) + 1})` : ''}`;
       };
 
       const trackedEls = [
@@ -858,7 +945,8 @@ async function run() {
       ].slice(0, 140);
 
       const snapshots = [];
-      const nStops = maxScroll > 20 ? 18 : 6;
+      const stride = Math.max(Math.round(vh * 0.8), Math.ceil(maxScroll / 60));
+      const nStops = maxScroll > 20 ? Math.max(6, Math.min(64, Math.ceil(maxScroll / stride) + 1)) : 6;
       let midGpuUniforms = {};
       const mutatedSvgSelectors = new Set();
 
@@ -900,7 +988,10 @@ async function run() {
           if (vals.size > 1) changedCh.push(ch);
         }
         if (changedCh.length === 0) continue;
-        const el = document.querySelector(sel);
+        let el = null;
+        try {
+          el = document.querySelector(sel);
+        } catch {}
         const ownerSvg = snapshots[0]?.items[sel]?.ownerSvg;
         if (ownerSvg && (changedCh.includes('strokeDashoffset') || changedCh.includes('transform'))) {
           mutatedSvgSelectors.add(ownerSvg);
@@ -908,7 +999,10 @@ async function run() {
         let secIdx = 0;
         if (el) {
           for (const sp of sectionSpecs) {
-            const secNode = document.querySelector(sp.selector);
+            let secNode = null;
+            try {
+              secNode = document.querySelector(sp.selector);
+            } catch {}
             if (secNode && (secNode === el || secNode.contains(el))) {
               secIdx = sp.index;
               break;
@@ -935,14 +1029,22 @@ async function run() {
       };
     }, extracted.sections.map((s) => ({ index: s.index, selector: s.selector, rect: s.rect })));
 
-    // Sensor D: Render 5-frame Visual Scroll Storyboards for dynamic scroll sections!
-    const dynamicSections = [];
-    for (const sec of extracted.sections) {
-      const tracks = sweepData.tracksBySection[sec.index] || [];
-      const hasGsap = scrollEngineInfo.gsapTriggers.some((g) => g.triggerId && sec.selector.includes(g.triggerId));
-      const isDynamic = tracks.length > 0 || sec.hasSticky || hasGsap;
-      if (!isDynamic || dynamicSections.length >= 4) continue;
+    // Sensor D: Render up to 8 5-frame Visual Scroll Storyboards prioritized by tracks + sticky + canvas
+    const dynCandidates = extracted.sections
+      .map((sec) => {
+        const tracks = sweepData.tracksBySection[sec.index] || [];
+        const hasGsap = scrollEngineInfo.gsapTriggers.some((g) => g.triggerId && sec.selector.includes(g.triggerId));
+        const isDynamic = tracks.length > 0 || sec.hasSticky || hasGsap || (sec.hasCanvas && sec.rect.height > desktopVp.height * 1.2);
+        const score = tracks.length * 2 + (sec.hasSticky ? 4 : 0) + (sec.hasCanvas ? 3 : 0) + (hasGsap ? 3 : 0);
+        return { sec, tracks, isDynamic, score };
+      })
+      .filter((c) => c.isDynamic)
+      .sort((a, b) => b.score - a.score || a.sec.index - b.sec.index)
+      .slice(0, 8)
+      .sort((a, b) => a.sec.index - b.sec.index);
 
+    const dynamicSections = [];
+    for (const { sec, tracks } of dynCandidates) {
       const yStart = Math.max(0, sec.rect.y);
       const ySpan = Math.max(desktopVp.height * 0.5, sec.rect.height - desktopVp.height);
       const yEnd = Math.min(sweepData.maxScroll, yStart + ySpan);
@@ -977,7 +1079,7 @@ async function run() {
       });
     }
 
-    // Reset to top for clean full-page & section reference screenshots
+    // Reset to top for clean reference screenshot (safe viewport-top plate on ultra-tall >14000px sites)
     await page.evaluate(async () => {
       const lenis = window.lenis || window.__lenis;
       if (lenis?.scrollTo) lenis.scrollTo(0, { immediate: true });
@@ -986,7 +1088,8 @@ async function run() {
       await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
     });
 
-    await page.screenshot({ path: join(outDir, 'reference', 'desktop.png'), fullPage: true });
+    const desktopFullPage = extracted.docHeight <= 14000;
+    await page.screenshot({ path: join(outDir, 'reference', 'desktop.png'), fullPage: desktopFullPage });
 
     // Pointer move for GPU pointer uniform causality
     await page.mouse.move(desktopVp.width * 0.35, desktopVp.height * 0.45);
@@ -1092,8 +1195,25 @@ async function run() {
         tree: optimized.tree,
       });
 
-      const loc = page.locator(sec.selector).first();
-      await loc.screenshot({ path: join(outDir, shotFile) }).catch(() => {});
+      if (sec.rect.height > 3200) {
+        await page.evaluate(async (y) => {
+          const lenis = window.lenis || window.__lenis;
+          if (lenis?.scrollTo) lenis.scrollTo(y, { immediate: true });
+          else {
+            window.scrollTo({ top: y, behavior: 'instant' });
+            window.dispatchEvent(new Event('scroll'));
+          }
+          window.ScrollTrigger?.update?.();
+          await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        }, Math.max(0, sec.rect.y));
+        await page.screenshot({ path: join(outDir, shotFile) }).catch(() => {});
+      } else {
+        const loc = page.locator(sec.selector).first();
+        await loc.screenshot({ path: join(outDir, shotFile), timeout: 4000 }).catch(async () => {
+          await page.evaluate((y) => window.scrollTo({ top: y, behavior: 'instant' }), Math.max(0, sec.rect.y)).catch(() => {});
+          await page.screenshot({ path: join(outDir, shotFile) }).catch(() => {});
+        });
+      }
 
       sectionsMeta.push({
         index: sec.index,
@@ -1116,15 +1236,17 @@ async function run() {
         await mSession.page.goto(target.href, { waitUntil: 'domcontentloaded', timeout: 25000 });
         await mSession.page.waitForLoadState('load', { timeout: 3000 }).catch(() => {});
         await mSession.page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+        const mDocH = await mSession.page.evaluate(() => Math.max(document.documentElement.scrollHeight, document.body?.scrollHeight || 0));
         mobileShot = 'reference/mobile.png';
-        await mSession.page.screenshot({ path: join(outDir, mobileShot), fullPage: true });
+        await mSession.page.screenshot({ path: join(outDir, mobileShot), fullPage: mDocH <= 14000 });
       } finally {
         await mSession.release();
       }
     }
 
+    const richMedia = [...richMediaMap.values()];
     const sitePayload = {
-      version: '4.0',
+      version: '4.1',
       sourceUrl: target.href,
       title: extracted.title,
       capturedAt: new Date().toISOString(),
@@ -1132,6 +1254,7 @@ async function run() {
       pageBackground: extracted.pageBackground,
       docHeight: extracted.docHeight,
       sections: sectionsMeta,
+      fixedLayers: extracted.fixedLayers,
       typography: {
         usedFamilies: extracted.usedFonts,
         harvestedFonts,
@@ -1142,6 +1265,7 @@ async function run() {
         tokensCss: 'styles/tokens.css',
         svgs: savedSvgs,
         images: savedImages,
+        richMedia,
         mediaSizes: extracted.mediaSizes,
       },
       scroll: {
@@ -1157,13 +1281,14 @@ async function run() {
       embeddedComponents: extracted.embeddedComponents,
       references: {
         desktop: 'reference/desktop.png',
+        desktopFullPage,
         mobile: mobileShot,
       },
     };
 
     await writeJson(join(outDir, 'site.json'), sitePayload);
     console.log(
-      `CAPTURED SITE "${extracted.title}" (${sectionsMeta.length} sections, ${dynamicSections.length} dynamic scroll storyboard(s), ${harvestedFonts.length} font(s), ${savedSvgs.length} self-contained SVG(s), ${gpuReport.shaders.length} shader(s)) -> ${join(outDir, 'site.json')}`,
+      `CAPTURED SITE "${extracted.title}" (${sectionsMeta.length} sections, ${extracted.fixedLayers.length} fixed, ${dynamicSections.length} storyboards, ${harvestedFonts.length} font(s), ${savedSvgs.length} SVG(s), ${richMedia.length} richMedia, ${gpuReport.shaders.length} shader(s)) -> ${join(outDir, 'site.json')}`,
     );
   } finally {
     await session.release();

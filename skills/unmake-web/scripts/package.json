@@ -1,9 +1,9 @@
 {
   "name": "unmake-web-scripts",
-  "version": "4.0.0",
+  "version": "4.1.0",
   "private": true,
   "type": "module",
-  "description": "Single-pass warm-daemon capture, 4-sensor scroll choreography, geometry-locked DOM/SVG extraction, zero-token Vite bootstrapper, and 3-gate perceptual verifier for unmake-web v4.0.",
+  "description": "Single-pass warm-daemon capture, 4-sensor scroll choreography, geometry-locked DOM/SVG extraction, zero-token Vite bootstrapper, and 3-gate perceptual verifier for unmake-web v4.1.",
   "author": "Pranav (@pranavk429)",
   "license": "MIT",
   "engines": {
