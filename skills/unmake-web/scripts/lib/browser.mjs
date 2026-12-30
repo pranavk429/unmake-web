@@ -15,6 +15,7 @@ const DAEMON_IDLE_MS = Number(process.env.UNMAKE_DAEMON_IDLE_MS) || 10 * 60 * 10
 
 export const DAEMON_BASE_ARGS = [
   '--headless=new',
+  '--hide-scrollbars',
   '--remote-debugging-address=127.0.0.1',
   '--no-first-run',
   '--no-default-browser-check',
@@ -290,6 +291,7 @@ async function startDaemon() {
 export async function launchBrowser(extraArgs = []) {
   const execPath = findExecutablePath();
   const baseArgs = [
+    '--hide-scrollbars',
     '--use-mock-keychain',
     '--password-store=basic',
     '--use-gl=angle',
