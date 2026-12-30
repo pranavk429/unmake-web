@@ -3,7 +3,7 @@
   "version": "4.1.0",
   "private": true,
   "type": "module",
-  "description": "Agent skill for single-pass warm-daemon website reverse engineering: 4-sensor scroll choreography, exact .woff2 fonts, geometry-locked SVGs, 60fps interactive WebGL components, and live scroll-synced Compare overlay.",
+  "description": "Agent skill for reverse-engineering live websites — scroll choreography, exact fonts, SVGs, interactive UI, and WebGL shaders — into a local web app.",
   "author": "Pranav (@pranavk429)",
   "license": "MIT",
   "repository": {

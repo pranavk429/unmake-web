@@ -1,98 +1,101 @@
-# unmake-web (v2.0)
+# unmake-web
 
-An Agent Skill for recreating live public websites — and every embedded or standalone UI component, React pattern, WebGL/WebGPU shader, Liquid Glass/Metal surface, and interactive widget inside them — as clean, verified code.
+An agent skill for reverse-engineering live public websites into a working local web app, with exact fonts, locked SVG and image geometry, dynamic scroll animations, and a live compare overlay.
 
-It combines full-site Design-IR and Component Architecture Catalog extraction with the local inverse-graphics compiler core (Component IR, Render-Pass DAG, GLSL de-bloating, uniform causality, zero-token Chromium WebGL2 GPU inverse solving, 8-target compilation, and semantic optical zone diagnostics) using Playwright and Chrome DevTools Protocol with zero external API keys.
+[![skills.sh](https://skills.sh/b/pranavk429/unmake-web)](https://skills.sh/pranavk429/unmake-web)
+[![CI](https://github.com/pranavk429/unmake-web/actions/workflows/ci.yml/badge.svg)](https://github.com/pranavk429/unmake-web/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-neutral.svg)](LICENSE)
 
-## What's New in v2.0
+<!-- Drag and drop your launch demo video here when editing on GitHub -->
 
-- **Component Architecture Catalog (`components.json`)**: Automatically detects both repeated UI/React component patterns (with instance counts and inferred props) and optical/shader/3D/SVG-displacement sub-components per section, capturing tight reference crops and drafting typed `.wre/components/<slug>.ir.json` files.
-- **White-Box GPU Forensics v2 (`forensics.mjs`)**: Traces 2-frame WebGL1/2 Render-Pass DAGs (programs, FBO attachments, bound texture units, draw calls), captures WebGPU WGSL shaders and small static `texImage2D` textures, strips dead Three.js `#ifdef` chunks into `.clean.glsl`, infers a Uniform Causality Table (`clock`, `scroll_reactive`, `pointer_reactive`, `pointer_velocity`, `hover_reactive`, `press_reactive`, `resolution`, `const`), exports full SVG `<filter>` chains, and enriches `.wre/components/*.ir.json`.
-- **Zero-Token GPU Inverse Solver (`autotune.mjs`)**: Optimizes continuous optical and shader floats on the local Chromium WebGL2 GPU (~1–3s per component, 0 LLM tokens) in batch across all site Component IRs or live against any custom shader via `--serve` / `--url` + `--tune`.
-- **Deterministic 8-Target Component Compiler (`emit.mjs`)**: Compiles one (`--ir`) or all (`--all`) site Component IRs to `react` (with `--use-client` for Next.js App Router and responsive section mounts), `html`, `framer`, `vue`, `svelte`, `swiftui` (`.metal`), `rn-skia` (SkSL), or `flutter` (`FragmentProgram`), automatically upgrading captured GLSL 1.00 fragment shaders to GLSL ES 3.00 and wiring `IntersectionObserver` off-screen pause, `prefers-reduced-motion`, and `preview.html` (`window.renderAt(t, params)`).
-- **Dual Layout + Optical Zone Verification (`snapshot.mjs` + `compare.mjs`)**: Adds ephemeral `--serve <dir>` and deterministic `--render-at <sec>` to `snapshot.mjs`, and adds semantic optical zone diagnostics (`meanMae`, `silhouetteIoU`, `bg/interior/bevel/rim MAE`, directional rim bias, `contrastDelta`, `chromaticFringeDelta`, and ranked `nextFixes[]`) to `compare.mjs` for WebGL/canvas/optical sections and isolated components.
+Give your coding agent a public URL. `unmake-web` inspects the live page in a warm local Chromium session, pulls local `.woff2` fonts, SVGs, images, shaders, and scroll storyboards, scaffolds a Vite + React + TypeScript + Tailwind app (or fits into an existing Next.js or Astro project), and drops in a dev-only Compare pill so you can check your build directly on top of the original.
+
+Everything runs locally with Node.js and Chromium. No API keys or external services.
+
+Looking to reverse-engineer a single UI component, shader, or screen recording instead of a whole webpage? Check out the sibling skill [unmake-ui](https://github.com/pranavk429/unmake-ui).
+
+## What you can throw at it
+
+It works on regular landing pages and SaaS sites, and it's built to hold up on the dynamic sites where a single top-of-page screenshot falls apart:
+
+- Scroll-driven pages with pinned sticky tracks, Lenis smooth scrolling, GSAP ScrollTrigger timelines, and CSS scroll animations
+- Multi-section layouts with exact `.woff2` web fonts, custom editorial typography, and locked image/SVG proportions
+- Interactive components embedded on the page (hover/active/focus diffs, tabs, dropdowns, modals, magnetic effects)
+- WebGL and WebGPU shader sections with captured GLSL and uniform causality
+- Ultra-tall single-page apps with fixed overlays, 3D canvases, and lazy-loaded media
 
 ## Install
+
+Follows the [Agent Skills](https://agentskills.io/) format, so it works with Claude Code, Codex, Cursor, Antigravity, OpenCode, Windsurf, and Gemini CLI.
+
+Using the [skills](https://github.com/vercel-labs/skills) CLI:
 
 ```bash
 npx skills add pranavk429/unmake-web
 ```
 
-Or install manually:
+In Claude Code via the plugin marketplace:
+
+```bash
+/plugin marketplace add pranavk429/unmake-web
+/plugin install unmake-web
+```
+
+Or with the GitHub CLI:
+
+```bash
+gh skill install pranavk429/unmake-web
+```
+
+### Local dependencies
+
+Node.js >= 20.9 is required. Run this once after installing the skill:
+
+```bash
+SCRIPTS="$HOME/.agents/skills/unmake-web/scripts"
+npm ci --prefix "$SCRIPTS"
+npx --prefix "$SCRIPTS" playwright-core install chromium # skip if Chrome or Chromium is already installed
+node "$SCRIPTS/doctor.mjs"
+```
+
+## How it works
+
+Give your agent a public URL in an empty folder or an existing repo:
+
+```text
+$unmake-web Reverse engineer https://example.com
+```
+
+```text
+$unmake-web Rebuild https://example.com inside my existing Next.js project
+```
+
+The workflow runs in four quick steps:
+
+1. **Capture.** A warm local Chromium daemon scans the site in one pass (`~5-10s`), saving desktop and mobile screenshots, per-section plates, `.woff2` fonts, self-contained SVGs, computed DOM geometry, captured WebGL shaders, and 5-frame visual scroll storyboards for dynamic sections.
+2. **Scaffold.** `scaffold.mjs` sets up Vite + React + TypeScript + Tailwind (or preserves Next.js/Astro), copies local fonts and assets into `public/`, adds smooth scrolling when detected, and mounts a dev-only Compare overlay.
+3. **Build section by section.** The agent reads compact slices from `.wre/` and builds each section in order against its reference plate and scroll storyboard, using optional local GPU autotuning (`autotune.mjs`) for custom shader sections.
+4. **Verify and preview.** `verify.mjs` checks visual match, media/SVG sizing, font line wraps, scroll progression, console errors, and runtime FPS, then hands you a local preview URL with a bottom-right **Compare** pill for live 50% onion-skin and split-wipe overlay against the reference.
+
+## Caveats
+
+- Public pages only. It doesn't bypass logins, paywalls, CAPTCHAs, or bot challenges.
+- Backends, auth flows, APIs, and checkout/payment logic aren't recreated.
+- Paid remote web fonts aren't hotlinked; if a font can't be captured locally, it falls back cleanly and tells you.
+- Only use it on sites or assets you have permission to inspect. See [SECURITY.md](SECURITY.md).
+
+## Developing locally
 
 ```bash
 git clone https://github.com/pranavk429/unmake-web.git
 cd unmake-web
 npm run setup
 npm run doctor
-```
-
-Then copy `skills/unmake-web` into your agent's skills directory (`~/.agents/skills/`, `~/.claude/skills/`, `~/.config/opencode/skills/`, `~/.codex/skills/`, or `~/.cursor/skills/`).
-
-## Try it
-
-Open your coding agent in an empty folder or an existing project:
-
-```text
-Reverse engineer https://example.com in Next.js
-```
-
-To extract a single component or shader instead of a full page:
-
-```text
-Extract the interactive hero shader from https://example.com as a standalone React component
-```
-
-## Requirements
-
-- Node.js 20 or newer.
-- A local Chromium-based browser (Playwright Chromium, Google Chrome, Edge, Brave, or Arc). If none is installed: `npx playwright-core install chromium`.
-- No external API keys are required.
-
-## Scripts
-
-All scripts live in [`skills/unmake-web/scripts/`](skills/unmake-web/scripts) and print `--help`.
-
-- `doctor.mjs` checks Node.js, dependencies, and Chromium availability.
-- `capture.mjs` captures desktop and mobile full-page screenshots, 900px tiles, computed layout/style blueprints (`@keyframes`, `@property`, SVG `<filter>` chains), clustered tokens, responsive diffs, Component Architecture Catalog (`components.json`), component reference crops, initial Component IRs, copy, images, and inline SVGs. Pass `--selector "<css>"` to isolate one component.
-- `forensics.mjs` captures WebGL1/2 Render-Pass DAGs, de-bloated `.clean.glsl` and WebGPU `.wgsl` shaders, live uniform values and Uniform Causality (`clock`, `scroll_reactive`, `pointer_reactive`, `hover`, `press`), static textures, full SVG `<filter>` chains, CDP event-listener slices, and PBR channel-packed textures, enriching `.wre/components/*.ir.json`.
-- `autotune.mjs` runs a zero-token Chromium WebGL2 inverse optimizer across `.wre/components/*.ir.json` (or live against a custom shader via `--serve` / `--url` + `--tune`).
-- `emit.mjs` compiles one (`--ir`) or all (`--all`) Component IRs to `react | html | framer | vue | svelte | swiftui | rn-skia | flutter` plus standalone `preview.html` (`window.renderAt(t, params)`).
-- `probe.mjs` records load animations, loops, scroll-triggered and scroll-scrubbed transforms, sticky headers, hover/press changes, pointer-reactive elements, and interactive widgets (tabs, accordions, carousels). Run with `--against <report.json>` to compare a build against the reference.
-- `snapshot.mjs` screenshots a local dev server or static directory (`--serve <dir>`), supports deterministic `--render-at <sec>`, extracts its computed blueprint, and checks console errors, failed or external requests, loaded fonts, and horizontal overflow.
-- `compare.mjs` generates side-by-side tiles, pixel-difference heatmaps, section-aligned mismatch percentages, computed-style diffs, and semantic optical zone diagnostics + ranked `nextFixes[]` for shader/optical sections and standalone components.
-- `inspect.mjs` queries `.wre/` in compact `<=80`-line slices (`summary`, `tokens`, `sections`, `section <N>`, `components`, `ir [<slug>]`, `component <query>`, `graph`, `shaders`, `svg-filters`, `motion`, `diff`).
-
-## Working files
-
-During a run, artifacts are written to `.wre/` in the project root:
-
-```text
-.wre/
-├── reference/   screenshots, tiles, blueprint-*.json, tokens.json, components.json, components/*.png, svg-filters/, copy.md, assets/, svgs/
-├── components/  index.json, <slug>.ir.json (typed Component IR v2.0 specs)
-├── forensics/   forensics.json, shaders/*.clean.glsl, shaders/*.wgsl, textures/, svg-filters/, handlers/*.js
-├── motion/      reference/ and build/ probe reports and contact sheets
-├── build/       build screenshots, blueprint-*.json, snapshot.json
-└── compare/     side-by-side tiles, diff heatmaps, report.json
-```
-
-## Tests
-
-The repository includes both unit tests and an end-to-end Chromium test suite against local HTML/CSS/JS/WebGL fixtures:
-
-```bash
-npm run setup
 npm test
 ```
 
-## Limits
-
-- Public pages only. Pages behind logins, paywalls, or bot challenges are out of scope.
-- Proprietary font files are not copied; the skill substitutes an open equivalent and records the substitution.
-- Backends, authentication, and payment flows are not recreated.
-- You are responsible for having the right to reuse any brand copy or media you publish.
+See [CONTRIBUTING.md](CONTRIBUTING.md) and [CHANGELOG.md](CHANGELOG.md).
 
 ## License
 
-[MIT](LICENSE) — Pranav ([@pranavk429](https://github.com/pranavk429))
+MIT

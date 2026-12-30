@@ -1,4 +1,4 @@
 interface:
   display_name: "unmake-web"
-  short_description: "Recreate live public websites or standalone UI components with local Playwright/CDP inspection and pixel + style diffing."
-  default_prompt: "Use $unmake-web to reverse engineer this URL into verified, responsive, interactive code."
+  short_description: "Reverse-engineer live public websites — scroll choreography, exact fonts, SVGs, interactive UI, and WebGL shaders — into a local React app with a live Compare overlay."
+  default_prompt: "Use $unmake-web to inspect this URL, scaffold the project with local fonts and assets, rebuild the sections and scroll choreography, and open a live preview."

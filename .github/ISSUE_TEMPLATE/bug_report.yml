@@ -1,0 +1,49 @@
+name: Bug Report
+description: Report a reproducible bug in unmake-web
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please share a minimal, public or authorized reproduction. Do not attach private tokens, cookies, or unauthorized third-party assets.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Site capture (capture-site.mjs)
+        - Scroll choreography / storyboards
+        - Scaffolding / Compare overlay (scaffold.mjs)
+        - Verification / autotune (verify.mjs / autotune.mjs)
+        - Inspect CLI (inspect.mjs)
+        - Skill installation / setup
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      placeholder: macOS 15, Node 22, Claude Code / Cursor
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Public URL, prompt or command used, and what happened.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected vs actual behavior
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Error output or `doctor.mjs` output (optional)
+      render: shell
+    validations:
+      required: false

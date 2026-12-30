@@ -1,0 +1,23 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "unmake-web",
+  "owner": {
+    "name": "Pranav",
+    "url": "https://github.com/pranavk429"
+  },
+  "metadata": {
+    "description": "Reverse-engineer live public websites — including dynamic scroll choreography, exact fonts, SVGs, interactive components, and WebGL shaders — into a local web app.",
+    "version": "4.1.0"
+  },
+  "plugins": [
+    {
+      "name": "unmake-web",
+      "description": "Reverse-engineer live websites with dynamic scroll animations, exact local fonts, geometry-locked SVGs, WebGL shaders, and a live Compare overlay.",
+      "source": "./",
+      "strict": false,
+      "skills": [
+        "./skills/unmake-web"
+      ]
+    }
+  ]
+}
