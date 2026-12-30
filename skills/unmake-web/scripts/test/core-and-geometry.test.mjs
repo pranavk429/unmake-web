@@ -3,6 +3,7 @@ import test from 'node:test';
 import sharp from 'sharp';
 import {
   acquireBrowserContext,
+  buildDaemonArgs,
   DAEMON_BASE_ARGS,
   shutdownDaemon,
 } from '../lib/browser.mjs';
@@ -13,9 +14,18 @@ import {
 } from '../lib/geometry-dom.mjs';
 import { comparePerceptual } from '../lib/perceptual.mjs';
 
-test('warm daemon passes macOS keychain flags, connects fast, and shuts down cleanly', async () => {
+test('warm daemon passes macOS keychain flags, Linux sandbox flags, connects fast, and shuts down cleanly', async () => {
   assert.ok(DAEMON_BASE_ARGS.includes('--use-mock-keychain'));
   assert.ok(DAEMON_BASE_ARGS.includes('--password-store=basic'));
+  const linuxArgs = buildDaemonArgs('/opt/chrome-headless-shell/chrome-headless-shell', 9222, '/tmp/p', {
+    platform: 'linux',
+    swiftshader: true,
+  });
+  assert.ok(linuxArgs.includes('--headless'));
+  assert.ok(!linuxArgs.includes('--headless=new'));
+  assert.ok(linuxArgs.includes('--no-sandbox'));
+  assert.ok(linuxArgs.includes('--disable-dev-shm-usage'));
+  assert.ok(linuxArgs.includes('--use-angle=swiftshader'));
 
   await shutdownDaemon();
   const s1 = await acquireBrowserContext({ viewport: { width: 800, height: 600 } });

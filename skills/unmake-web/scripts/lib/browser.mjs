@@ -223,20 +223,32 @@ function spawnIdleWatchdog(chromePid, port, profileDir, statePath, idleMs) {
   return child.pid;
 }
 
-async function startDaemon() {
-  const execPath = findExecutablePath();
-  if (!execPath) return null;
-  const port = await getFreePort();
-  const profileDir = join(tmpdir(), `unmake-web-profile-${UID}-${process.pid}-${Date.now()}`);
-  await mkdir(profileDir, { recursive: true });
+export function buildDaemonArgs(execPath, port, profileDir, { platform = process.platform, swiftshader = false } = {}) {
+  const isHeadlessShell = /headless[_-]shell/i.test(String(execPath || ''));
+  const args = DAEMON_BASE_ARGS.map((flag) => (flag === '--headless=new' && isHeadlessShell ? '--headless' : flag));
+  if (platform === 'linux') {
+    args.push('--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage');
+  }
+  if (swiftshader) {
+    args.push('--use-angle=swiftshader', '--enable-unsafe-swiftshader');
+  }
+  args.push(`--remote-debugging-port=${port}`, `--user-data-dir=${profileDir}`, 'about:blank');
+  return args;
+}
 
-  const args = [...DAEMON_BASE_ARGS, `--remote-debugging-port=${port}`, `--user-data-dir=${profileDir}`, 'about:blank'];
+async function spawnAndProbeDaemon(execPath, port, profileDir, swiftshader) {
+  const args = buildDaemonArgs(execPath, port, profileDir, { swiftshader });
   const child = spawn(execPath, args, { detached: true, stdio: 'ignore' });
+  let exited = false;
+  child.once('exit', () => {
+    exited = true;
+  });
   child.unref();
 
   const end = Date.now() + 8000;
   let probe = null;
   while (Date.now() < end) {
+    if (exited) break;
     probe = await probeCdpPort(port, 250);
     if (probe) break;
     await sleep(60);
@@ -245,10 +257,28 @@ async function startDaemon() {
     try {
       process.kill(child.pid, 'SIGKILL');
     } catch {}
+    return null;
+  }
+  return { child, probe };
+}
+
+async function startDaemon() {
+  const execPath = findExecutablePath();
+  if (!execPath) return null;
+  const port = await getFreePort();
+  const profileDir = join(tmpdir(), `unmake-web-profile-${UID}-${process.pid}-${Date.now()}`);
+  await mkdir(profileDir, { recursive: true });
+
+  let launched = await spawnAndProbeDaemon(execPath, port, profileDir, false);
+  if (!launched) {
+    launched = await spawnAndProbeDaemon(execPath, port, profileDir, true);
+  }
+  if (!launched) {
     rmSync(profileDir, { recursive: true, force: true });
     return null;
   }
 
+  const { child, probe } = launched;
   const watchdogPid = spawnIdleWatchdog(child.pid, port, profileDir, DAEMON_STATE_PATH, DAEMON_IDLE_MS);
   const state = { pid: child.pid, watchdogPid, port, wsEndpoint: probe.wsEndpoint, profileDir, startedAt: Date.now() };
   await writeFile(DAEMON_STATE_PATH, `${JSON.stringify(state, null, 2)}\n`, 'utf8');

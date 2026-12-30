@@ -24,7 +24,7 @@ try {
     const dbg = ctx.getExtension('WEBGL_debug_renderer_info');
     return dbg ? ctx.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : ctx.getParameter(ctx.RENDERER);
   });
-  console.log(`- Warm Chromium Daemon: connected (ok)`);
+  console.log(`- Warm Chromium Daemon: ${session.isDaemon ? 'connected (ok)' : 'ephemeral fallback (WARN)'}`);
   console.log(`- Headless WebGL2: ${gl || 'unavailable'} (${gl ? 'ok' : 'WARN'})`);
 } finally {
   await session.release();
