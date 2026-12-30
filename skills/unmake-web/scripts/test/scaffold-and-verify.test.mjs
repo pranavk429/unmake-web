@@ -138,7 +138,7 @@ test('scaffold v4 bootstraps Vite+React+TS+Tailwind + DevCompareOverlay, inspect
       sec1VerifyDir,
     ]);
     const sec1Report = JSON.parse(await readFile(join(sec1VerifyDir, 'report.json'), 'utf8'));
-    assert.equal(sec1Report.verdict, 'READY');
+    assert.equal(sec1Report.verdict, 'READY', `sec1Report failed: ${JSON.stringify(sec1Report.gates)}`);
     assert.equal(sec1Report.sectionFilter, 1);
     assert.equal(sec1Report.gates.visualAndSizing.sections.length, 1);
     assert.equal(sec1Report.gates.visualAndSizing.sections[0].index, 1);
