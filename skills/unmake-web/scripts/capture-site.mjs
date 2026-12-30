@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 // Single-Pass Warm-Daemon Website Extractor with 4-Sensor Scroll Choreography Engine,
 // Exact .woff2 Font Harvest, Geometry-Locked DOM/SVG Extraction, Multi-Pass GPU Causality,
-// and 0ms Pseudo-State Diffing for unmake-web v4.1 (by Pranav / @pranavk429).
+// and Clean-Room Adaptive Engine for unmake-web v4.2 (by Pranav / @pranavk429).
 import { mkdir, writeFile } from 'node:fs/promises';
 import { basename, extname, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import sharp from 'sharp';
+import { buildScrollTimeline, classifyArchitecture, waitForSettledFrame } from './lib/adaptive.mjs';
 import { acquireBrowserContext } from './lib/browser.mjs';
 import { assertSafeUrl, fail, isPrivateHost, parseSize, round, slugify, writeJson } from './lib/common.mjs';
 import { annotateContainerProportions, makeSvgSelfContained, optimizeGeometryTree } from './lib/geometry-dom.mjs';
@@ -417,6 +418,14 @@ async function run() {
       await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
     });
 
+    // Wait for intro fade-in / preloader / first frame stability before DOM & visual capture
+    const settleRes = await waitForSettledFrame(page, { maxWaitMs: 1800 });
+    const captureTiming = {
+      settledAtMs: settleRes.settledAtMs,
+      stable: settleRes.stable,
+      blankDetected: settleRes.blankDetected,
+    };
+
     // 1. Discover ordered sections, extract geometry-locked DOM trees, SVG list, images, tokens & phrase truth
     const extracted = await page.evaluate(() => {
       const round1 = (v) => Math.round(v * 10) / 10;
@@ -429,8 +438,8 @@ async function run() {
         }
         const parts = [];
         let cur = el;
-        while (cur && cur.nodeType === 1 && cur !== document.body && parts.length < 5) {
-          if (cur.id && /^[A-Za-z_][\w-]*$/.test(cur.id)) {
+        while (cur && cur.nodeType === 1 && cur !== document.body && parts.length < 16) {
+          if (cur.id && /^[A-Za-z_][\w-]*$/.test(cur.id) && document.querySelectorAll(`#${CSS.escape(cur.id)}`).length === 1) {
             parts.unshift(`#${CSS.escape(cur.id)}`);
             break;
           }
@@ -443,8 +452,26 @@ async function run() {
           const same = [...p.children].filter((c) => c.tagName === cur.tagName);
           parts.unshift(same.length > 1 ? `${tag}:nth-of-type(${same.indexOf(cur) + 1})` : tag);
           cur = p;
+          if (parts.length >= 5) {
+            try {
+              if (document.querySelectorAll(parts.join(' > ')).length === 1) break;
+            } catch {}
+          }
+        }
+        if (cur === document.body && parts.length > 0 && !parts[0].startsWith('#')) {
+          parts.unshift('body');
         }
         return parts.join(' > ');
+      };
+
+      const srcStemOf = (rawUrl) => {
+        try {
+          const path = new URL(rawUrl, location.href).pathname;
+          const base = (path.split('/').pop() || '').replace(/\.[^.]+$/, '');
+          return base.toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48) || null;
+        } catch {
+          return null;
+        }
       };
 
       const isVis = (el) => {
@@ -528,10 +555,11 @@ async function run() {
 
       const svgs = [];
       const images = [];
+      const initialLoadedImageUrls = new Set();
       const mediaSizes = [];
       const usedFonts = new Set();
 
-      const captureNode = (el, depth, counter) => {
+      const captureNode = (el, depth, counter, sectionIndex = 0) => {
         if (!(el instanceof Element) || depth > 14 || counter.n >= 900) return null;
         const tag = el.tagName.toLowerCase();
         if (SKIP_TAGS.has(tag)) return null;
@@ -604,6 +632,7 @@ async function run() {
         };
 
         if (tag === 'svg' && r.width >= 8 && r.height >= 8 && svgs.length < 48) {
+          const svgAlt = (el.getAttribute('aria-label') || el.id || '').trim().slice(0, 64) || null;
           svgs.push({
             index: svgs.length + 1,
             id: el.id || null,
@@ -616,15 +645,32 @@ async function run() {
             kind: Math.max(r.width, r.height) > 48 ? 'illustration' : 'icon',
             outerHTML: el.outerHTML.slice(0, 40000),
           });
-          mediaSizes.push({ tag: 'svg', selector: sel, width: Math.round(r.width), height: Math.round(r.height) });
+          mediaSizes.push({
+            tag: 'svg',
+            selector: sel,
+            sectionIndex,
+            width: Math.round(r.width),
+            height: Math.round(r.height),
+            srcStem: null,
+            alt: svgAlt,
+          });
         }
 
         if (tag === 'img' && (el.currentSrc || el.getAttribute('src')) && r.width >= 8 && r.height >= 8) {
           const src = el.currentSrc || el.getAttribute('src');
-          if (images.length < 60 && !images.some((x) => x.url === src)) {
+          if (el.naturalWidth > 0) initialLoadedImageUrls.add(src);
+          if (images.length < 96 && !images.some((x) => x.url === src)) {
             images.push({ url: src, alt: el.alt || '', width: Math.round(r.width), height: Math.round(r.height), selector: sel });
           }
-          mediaSizes.push({ tag: 'img', selector: sel, width: Math.round(r.width), height: Math.round(r.height) });
+          mediaSizes.push({
+            tag: 'img',
+            selector: sel,
+            sectionIndex,
+            width: Math.round(r.width),
+            height: Math.round(r.height),
+            srcStem: srcStemOf(src),
+            alt: (el.alt || '').trim().slice(0, 64) || null,
+          });
         }
 
         const node = {
@@ -657,7 +703,7 @@ async function run() {
         if (tag !== 'svg' && el.children.length > 0) {
           const kids = [];
           for (const ch of el.children) {
-            const cNode = captureNode(ch, depth + 1, counter);
+            const cNode = captureNode(ch, depth + 1, counter, sectionIndex);
             if (cNode) kids.push(cNode);
           }
           if (kids.length) node.children = kids;
@@ -669,7 +715,7 @@ async function run() {
         const r = sec.getBoundingClientRect();
         const heading = (sec.querySelector('h1,h2,h3')?.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 48);
         const sel = selectorOf(sec);
-        const tree = captureNode(sec, 0, { n: 0 });
+        const tree = captureNode(sec, 0, { n: 0 }, i + 1);
         return {
           index: i + 1,
           label: heading || sec.id || sec.tagName.toLowerCase(),
@@ -768,6 +814,7 @@ async function run() {
         fixedLayers,
         svgs,
         images,
+        initialLoadedImageUrls: [...initialLoadedImageUrls],
         mediaSizes,
         usedFonts: [...usedFonts],
         phrases,
@@ -927,13 +974,34 @@ async function run() {
       };
 
       const selectorOf = (el) => {
-        if (el.id && /^[A-Za-z_][\w-]*$/.test(el.id)) return `#${CSS.escape(el.id)}`;
-        const p = el.parentElement;
-        const tag = el.tagName.toLowerCase();
-        if (!p) return tag;
-        const same = [...p.children].filter((c) => c.tagName === el.tagName);
-        const pPrefix = p.id && /^[A-Za-z_][\w-]*$/.test(p.id) ? `#${CSS.escape(p.id)} > ` : '';
-        return `${pPrefix}${tag}${same.length > 1 ? `:nth-of-type(${same.indexOf(el) + 1})` : ''}`;
+        if (!(el instanceof Element)) return '';
+        if (el.id && /^[A-Za-z_][\w-]*$/.test(el.id) && document.querySelectorAll(`#${CSS.escape(el.id)}`).length === 1) {
+          return `#${CSS.escape(el.id)}`;
+        }
+        const parts = [];
+        let cur = el;
+        while (cur && cur.nodeType === 1 && cur !== document.body && parts.length < 16) {
+          if (cur.id && /^[A-Za-z_][\w-]*$/.test(cur.id) && document.querySelectorAll(`#${CSS.escape(cur.id)}`).length === 1) {
+            parts.unshift(`#${CSS.escape(cur.id)}`);
+            break;
+          }
+          const tag = cur.tagName.toLowerCase();
+          const p = cur.parentElement;
+          if (!p) {
+            parts.unshift(tag);
+            break;
+          }
+          const same = [...p.children].filter((c) => c.tagName === cur.tagName);
+          parts.unshift(same.length > 1 ? `${tag}:nth-of-type(${same.indexOf(cur) + 1})` : tag);
+          cur = p;
+          if (parts.length >= 5) {
+            try {
+              if (document.querySelectorAll(parts.join(' > ')).length === 1) break;
+            } catch {}
+          }
+        }
+        if (cur === document.body && parts.length > 0 && !parts[0].startsWith('#')) parts.unshift('body');
+        return parts.join(' > ');
       };
 
       const trackedEls = [
@@ -949,6 +1017,7 @@ async function run() {
       const nStops = maxScroll > 20 ? Math.max(6, Math.min(64, Math.ceil(maxScroll / stride) + 1)) : 6;
       let midGpuUniforms = {};
       const mutatedSvgSelectors = new Set();
+      const discoveredImages = new Map();
 
       for (let i = 0; i < nStops; i++) {
         const frac = nStops > 1 ? i / (nStops - 1) : 0;
@@ -956,6 +1025,22 @@ async function run() {
         await scrollToY(y);
         if (i === Math.floor(nStops / 2) && window.__wreV4Hook) {
           midGpuUniforms = window.__wreV4Hook.snapshotUniforms();
+        }
+        // Collect newly revealed/loaded lazy below-fold <img> elements
+        for (const img of document.querySelectorAll('img')) {
+          if (discoveredImages.size >= 96) break;
+          const src = img.currentSrc || img.getAttribute('src') || '';
+          if (!src || discoveredImages.has(src)) continue;
+          if (!(img.naturalWidth > 0)) continue;
+          const r = img.getBoundingClientRect();
+          if (r.width < 8 || r.height < 8) continue;
+          discoveredImages.set(src, {
+            url: src,
+            alt: img.alt || '',
+            width: Math.round(r.width),
+            height: Math.round(r.height),
+            selector: selectorOf(img),
+          });
         }
         const items = {};
         for (const el of trackedEls) {
@@ -1026,6 +1111,7 @@ async function run() {
         tracksBySection,
         midGpuUniforms,
         mutatedSvgSelectors: [...mutatedSvgSelectors],
+        discoveredImages: [...discoveredImages.values()],
       };
     }, extracted.sections.map((s) => ({ index: s.index, selector: s.selector, rect: s.rect })));
 
@@ -1158,25 +1244,47 @@ async function run() {
       });
     }
 
-    // Download raster images (parallel pool, SSRF-safe)
-    const savedImages = [];
-    if (!values['no-assets'] && extracted.images.length > 0) {
-      const allowPriv = values['allow-local'] || isPrivateHost(target.hostname);
-      for (let i = 0; i < Math.min(40, extracted.images.length); i++) {
-        const img = extracted.images[i];
-        try {
-          const u = new URL(img.url);
-          if (!['http:', 'https:'].includes(u.protocol)) continue;
-          if (!allowPriv && isPrivateHost(u.hostname)) continue;
-          const resp = await fetch(u, { signal: AbortSignal.timeout(10000) });
-          if (!resp.ok) continue;
-          const bytes = Buffer.from(await resp.arrayBuffer());
-          const ext = extname(u.pathname).toLowerCase() || '.png';
-          const fname = `img-${pad2(i + 1)}-${slugify(basename(u.pathname, ext), 24)}${ext}`;
-          await writeFile(join(outDir, 'assets', 'images', fname), bytes);
-          savedImages.push({ ...img, file: `assets/images/${fname}`, bytes: bytes.length });
-        } catch {}
+    // Merge scroll-discovered lazy images (deduped by URL, up to 96) & download with bounded concurrency (8)
+    const initialLoadedSet = new Set(extracted.initialLoadedImageUrls || []);
+    const mergedImages = [...extracted.images];
+    const seenImgUrls = new Set(mergedImages.map((x) => x.url));
+    let lazyImagesDiscovered = 0;
+    for (const img of sweepData.discoveredImages || []) {
+      if (!initialLoadedSet.has(img.url)) lazyImagesDiscovered++;
+      if (!seenImgUrls.has(img.url) && mergedImages.length < 96) {
+        seenImgUrls.add(img.url);
+        mergedImages.push(img);
       }
+    }
+
+    const savedImages = [];
+    if (!values['no-assets'] && mergedImages.length > 0) {
+      const allowPriv = values['allow-local'] || isPrivateHost(target.hostname);
+      const targets = mergedImages.slice(0, 96);
+      const downloaded = new Array(targets.length).fill(null);
+      let cursor = 0;
+      const concurrency = Math.min(8, targets.length);
+      await Promise.all(
+        Array.from({ length: concurrency }, async () => {
+          while (cursor < targets.length) {
+            const idx = cursor++;
+            const img = targets[idx];
+            try {
+              const u = new URL(img.url);
+              if (!['http:', 'https:'].includes(u.protocol)) continue;
+              if (!allowPriv && isPrivateHost(u.hostname)) continue;
+              const resp = await fetch(u, { signal: AbortSignal.timeout(10000) });
+              if (!resp.ok) continue;
+              const bytes = Buffer.from(await resp.arrayBuffer());
+              const ext = extname(u.pathname).toLowerCase() || '.png';
+              const fname = `img-${pad2(idx + 1)}-${slugify(basename(u.pathname, ext), 24)}${ext}`;
+              await writeFile(join(outDir, 'assets', 'images', fname), bytes);
+              downloaded[idx] = { ...img, file: `assets/images/${fname}`, bytes: bytes.length };
+            } catch {}
+          }
+        }),
+      );
+      for (const item of downloaded) if (item) savedImages.push(item);
     }
 
     // Save per-section screenshots & geometry-locked DOM trees
@@ -1246,10 +1354,11 @@ async function run() {
 
     const richMedia = [...richMediaMap.values()];
     const sitePayload = {
-      version: '4.1',
+      version: '4.2',
       sourceUrl: target.href,
       title: extracted.title,
       capturedAt: new Date().toISOString(),
+      captureTiming,
       viewports: { desktop: desktopVp, mobile: mobileVp },
       pageBackground: extracted.pageBackground,
       docHeight: extracted.docHeight,
@@ -1265,6 +1374,7 @@ async function run() {
         tokensCss: 'styles/tokens.css',
         svgs: savedSvgs,
         images: savedImages,
+        lazyImagesDiscovered,
         richMedia,
         mediaSizes: extracted.mediaSizes,
       },
@@ -1275,6 +1385,7 @@ async function run() {
         gsapTriggers: scrollEngineInfo.gsapTriggers,
         cssScrollTimelines: scrollEngineInfo.cssScrollTimelines,
         dynamicSections,
+        timeline: [],
       },
       gpu: gpuReport,
       interactiveStates,
@@ -1285,10 +1396,12 @@ async function run() {
         mobile: mobileShot,
       },
     };
+    sitePayload.architecture = classifyArchitecture(sitePayload);
+    sitePayload.scroll.timeline = buildScrollTimeline(sitePayload);
 
     await writeJson(join(outDir, 'site.json'), sitePayload);
     console.log(
-      `CAPTURED SITE "${extracted.title}" (${sectionsMeta.length} sections, ${extracted.fixedLayers.length} fixed, ${dynamicSections.length} storyboards, ${harvestedFonts.length} font(s), ${savedSvgs.length} SVG(s), ${richMedia.length} richMedia, ${gpuReport.shaders.length} shader(s)) -> ${join(outDir, 'site.json')}`,
+      `CAPTURED SITE "${extracted.title}" [strategy=${sitePayload.architecture.strategy}] (${sectionsMeta.length} sections, ${extracted.fixedLayers.length} fixed, ${dynamicSections.length} storyboards, ${harvestedFonts.length} font(s), ${savedSvgs.length} SVG(s), ${savedImages.length} img(s), ${richMedia.length} richMedia, ${gpuReport.shaders.length} shader(s)) -> ${join(outDir, 'site.json')}`,
     );
   } finally {
     await session.release();

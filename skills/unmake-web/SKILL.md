@@ -11,21 +11,29 @@ description: >
 metadata:
   author: Pranav (@pranavk429)
   repository: https://github.com/pranavk429/unmake-web
-  version: "4.1.0"
+  version: "4.2.0"
   license: MIT
 ---
 
-# unmake-web v4.1 — Single-Pass Capture + 4-Sensor Scroll Choreography + Live Twin Studio
+# unmake-web v4.2
 
-Recreate any live public website from single-pass lossless `.wre/` browser truth — locking exact fonts, illustration/SVG sizing, complex scroll-driven choreography, 60fps interactive components, and multi-pass shaders.
+Recreate any live public website from single-pass `.wre/` browser data, matching exact fonts, locked image and SVG geometry, dynamic scroll choreography, interactive states, and WebGL shaders.
 
 ## Core Laws
 
-1. **Single-pass lossless truth — never guess sizes, fonts, or scroll motion.** Run `capture-site.mjs` once (~5-10s), inspect compact `<=80`-line slices + visual scroll storyboards, then assemble section by section.
-2. **Exact fonts & locked illustration geometry.** Mount harvested local `.woff2` fonts (`src/styles/fonts.css`), preserve exact `width`/`height`/`aspectRatio`/`objectFit`/`gridColumn` on every image, bento card, and self-contained SVG (`public/assets/svgs/`), and keep `animatedOnScroll` SVGs inline.
-3. **Real dynamic scroll choreography.** Never turn scroll-driven sections into static boxes or teleporting snaps. Match every dynamic section's 5-frame visual storyboard (`scroll-story-NN.png`), pinned sticky heights, SVG `stroke-dashoffset` draws, and WebGL `uScroll` uniforms.
-4. **Embedded `unmake-ui v4` 60fps component craft.** Every WebGL/Canvas or rich UI component uses adaptive DPR scaling, `IntersectionObserver` + `visibilitychange` offscreen pause, compile-once shaders, zero per-frame React re-renders, and real 0ms-captured `:hover`/`:active`/`:focus-visible` states.
-5. **Preview-First UX.** Launch the Vite dev server and deliver the clickable preview link (with the live `?compare=1` Split-Wipe / 50% Onion-Skin pill) in a short plain-English summary — never dump walls of code upfront.
+1. **Single-pass browser truth.** Run `capture-site.mjs` once (~5-10s) to wait past intro fades, capture settled visuals, DOM geometry, lazy images, and scroll storyboards, then inspect compact `<=80`-line slices.
+2. **Follow the adaptive build strategy.** Check `inspect.mjs plan` before writing code so you match the site's real architecture (`layout-visual`, `scroll-choreography`, or `shared-stage`).
+3. **Exact fonts and locked geometry.** Mount harvested local `.woff2` fonts (`src/styles/fonts.css`), preserve exact `width`/`height`/`aspectRatio`/`objectFit`/`gridColumn` on images, bento cards, and self-contained SVGs (`public/assets/svgs/`), and keep `animatedOnScroll` SVGs inline.
+4. **Real scroll choreography and 60fps components.** Match every dynamic section's 5-frame storyboard (`scroll-story-NN.png`), pinned sticky heights, SVG stroke draws, and WebGL `uScroll` uniforms. Use adaptive DPR, offscreen pause (`IntersectionObserver` + `visibilitychange`), compile-once shaders, zero per-frame React re-renders, and captured `:hover`/`:active`/`:focus-visible` states.
+5. **Preview-first delivery.** Start the dev server and hand back the clickable preview link (with the `?compare=1` Split-Wipe / 50% Onion-Skin pill) in a short plain-English summary.
+
+## Adaptive Build Modes
+
+`capture-site.mjs` and `scaffold.mjs` classify every site into one of three modes in `.wre/build-plan.json`:
+
+- **`layout-visual`** — Standard static or editorial pages. Rebuild sections independently in order from `.wre/dom/section-NN.tree.json`, locking typography wraps and media dimensions.
+- **`scroll-choreography`** — Pages with Lenis, GSAP `ScrollTrigger`, CSS `ScrollTimeline`, or pinned sticky tracks. Rebuild sections in order against `.wre/scroll/scroll-story-NN.png` and the unified scroll timeline from `inspect.mjs scroll`, keeping `SmoothScroll.tsx` modal-safe.
+- **`shared-stage`** (`stageFirst: true`) — Sites with a persistent fixed full-screen WebGL/Canvas layer behind scrolling chapters. Build the shared `<StageCanvas />` and master scroll driver first, then layer transparent sections and HUDs over it and verify full-page scroll progression together.
 
 ## Setup
 
@@ -39,20 +47,20 @@ Never capture sites behind logins, paywalls, or CAPTCHAs.
 
 ## 4-Stage Workflow
 
-### Stage 1 — Single-Pass Warm-Daemon Capture (`~5-10s`)
+### Stage 1: Single-Pass Settled Capture (`~5-10s`)
 
 ```bash
 node "$SCRIPTS/capture-site.mjs" "<url>" --out .wre
 ```
 
-Extracts in one browser session:
-- Desktop (`1440x900`) & mobile (`390x844`) screenshots + per-section plates (safe viewport-clipped plates on ultra-tall `>14,000px` sites)
-- Exact `.woff2` font files (`assets/fonts/` + `styles/fonts.css`) + live phrase line-count targets
-- Geometry-locked DOM trees (`dom/section-NN.tree.json`) with recursive section unwrapping, `fixedLayers[]` (persistent 3D canvases / floating HUDs), bento-safe folding, self-contained SVGs, and passive `assets.richMedia[]` (`.glb`, `.ktx2`, `.riv`, `.mp4`/`.webm`, Lottie, decoders)
-- **4-Sensor Scroll Choreography Engine:** Viewport-proportional scroll strides, Lenis/native/wheel driver, GSAP `ScrollTrigger` & CSS `ScrollTimeline` introspection, full-spectrum property/SVG/canvas scroll deltas, and up to 8 5-frame **Visual Scroll Storyboards (`scroll/scroll-story-NN.png`)**
-- Multi-pass WebGL/WebGPU `.clean.glsl` shaders + uniform causality (`time`, `pointer`, `scroll`, `resolution`, `constant`) + resilient 0ms `:hover`/`:active`/`:focus-visible` diffs
+Extracts in one warm-daemon browser session:
+- Settled-state wait (`captureTiming`) so opening preloaders or black fades finish before snapping desktop (`1440x900`), mobile (`390x844`), and section plates (viewport-clipped plates on ultra-tall `>14,000px` pages)
+- Local `.woff2` fonts (`assets/fonts/` + `styles/fonts.css`) and live phrase line-count targets
+- Geometry-locked DOM trees (`dom/section-NN.tree.json`) with recursive section unwrapping, `fixedLayers[]`, bento-safe folding, self-contained SVGs, `:nth-of-type()` disambiguated media selectors, scroll-synced below-fold lazy-image downloads, and passive `assets.richMedia[]` cataloging
+- 4-sensor scroll choreography (viewport-proportional sweep, Lenis/native/wheel driver, GSAP/CSS timeline introspection, unified `%` scroll timeline, and up to 8 5-frame `scroll/scroll-story-NN.png` storyboards)
+- Multi-pass WebGL/WebGPU `.clean.glsl` shaders with uniform causality (`time`, `pointer`, `scroll`, `resolution`, `constant`) and 0ms `:hover`/`:active`/`:focus-visible` diffs
 
-### Stage 2 — Zero-Token Project Bootstrap (`scaffold.mjs`)
+### Stage 2: Project Bootstrap (`scaffold.mjs`)
 
 ```bash
 node "$SCRIPTS/scaffold.mjs" --dir .wre --out .
@@ -61,41 +69,38 @@ node "$SCRIPTS/inspect.mjs" fonts
 node "$SCRIPTS/inspect.mjs" scroll
 ```
 
-Defaults to **Vite + React + TypeScript + Tailwind** (or preserves an existing Next.js/Astro project), vendors all fonts/SVGs/images/textures into `public/`, copies `src/styles/{fonts,tokens}.css`, emits `SmoothScroll.tsx` (when Lenis/wheel inertia is detected) and dev-only `DevCompareOverlay.tsx`, and writes `.wre/build-plan.json`.
+Defaults to Vite + React + TypeScript + Tailwind (or preserves an existing Next.js/Astro project), vendors fonts/SVGs/images/textures into `public/`, copies `src/styles/{fonts,tokens}.css`, emits modal-safe `SmoothScroll.tsx` (when Lenis/wheel inertia is detected) and dev-only `DevCompareOverlay.tsx`, and writes `.wre/build-plan.json` with the architecture brief and risk flags.
 
-### Stage 3 — Bounded-Context Per-Section Assembly
+### Stage 3: Bounded-Context Assembly
 
-Work strictly in `.wre/build-plan.json` order (`section 1..N`). For each section `N`, read ONLY:
+When `inspect.mjs plan` reports `shared-stage` (`stageFirst: true`), implement the shared `<StageCanvas />` and master scroll driver first, then layer transparent sections and fixed HUDs over it. For `layout-visual` and `scroll-choreography`, assemble sections in `.wre/build-plan.json` order (`1..N`). For each section `N`, read only:
 1. `node "$SCRIPTS/inspect.mjs" section <N>` + `.wre/dom/section-NN.tree.json`
 2. `.wre/reference/sections/section-NN.png`
-3. `.wre/scroll/scroll-story-NN.png` (if dynamic scroll is flagged!)
-4. `node "$SCRIPTS/inspect.mjs" shaders` / `components` (if the section hosts WebGL or interactive widgets)
+3. `.wre/scroll/scroll-story-NN.png` (when dynamic scroll is flagged)
+4. `node "$SCRIPTS/inspect.mjs" shaders` / `components` (when hosting WebGL or interactive widgets)
 
-Load a specialist craft doc ONLY when relevant:
-- Scroll choreography (pinned tracks, Lenis lerp, SVG stroke-draw, WebGL `uScroll`): [references/scroll-choreography.md](references/scroll-choreography.md)
-- Layout, exact typography & SVG sizing parity: [references/design-craft.md](references/design-craft.md)
-- Multi-pass WebGL/WebGPU & 60fps adaptive DPR: [references/webgl-and-shaders.md](references/webgl-and-shaders.md)
-- Optical glass / liquid metal surfaces: [references/optical-materials.md](references/optical-materials.md)
+Load a reference doc only when needed:
+- Scroll choreography: [references/scroll-choreography.md](references/scroll-choreography.md)
+- Layout, typography, and SVG sizing: [references/design-craft.md](references/design-craft.md)
+- Multi-pass WebGL/WebGPU and adaptive DPR: [references/webgl-and-shaders.md](references/webgl-and-shaders.md)
+- Optical glass and liquid metal surfaces: [references/optical-materials.md](references/optical-materials.md)
 
-For custom optical/WebGL sections needing fine visual tuning, run `node "$SCRIPTS/autotune.mjs" --url http://127.0.0.1:5173 --ref-image .wre/reference/sections/section-NN.png --tune "key:lo:hi:init,..."` (~1.5s, 0 LLM tokens).
+For shader parameters needing numeric tuning, run `node "$SCRIPTS/autotune.mjs" --url http://127.0.0.1:5173 --ref-image .wre/reference/sections/section-NN.png --tune "key:lo:hi:init,..."` (~1.5s, 0 LLM tokens).
 
-### Stage 4 — Fast 3-Gate Parity Verification & Live Preview Delivery
+### Stage 4: State-Synced Verification and Preview Delivery
 
-Start the dev server (`npm run dev`), then run the ~5s warm-daemon verifier (use `--section <N>` for rapid section-by-section verification on large multi-section sites):
+Start the dev server (`npm run dev`), then run the verifier (use `--section <N>` for quick single-section checks on large pages):
 
 ```bash
-node "$SCRIPTS/verify.mjs" http://127.0.0.1:5173 --wre .wre          # full-site 3-gate check
-node "$SCRIPTS/verify.mjs" http://127.0.0.1:5173 --wre .wre --section 1  # fast single-section check
+node "$SCRIPTS/verify.mjs" http://127.0.0.1:5173 --wre .wre
+node "$SCRIPTS/verify.mjs" http://127.0.0.1:5173 --wre .wre --section 1
 node "$SCRIPTS/inspect.mjs" diff
 ```
 
-`verify.mjs` enforces 3 machine-checked gates:
-1. **Visual, Media/SVG Sizing & Font Parity:** Per-section OKLab/Sobel/IoU match, explicit `<img>`/`<svg>` dimension drift (`<=18%`), phrase line-count parity, 0 console errors, 0 external hotlinks, 0px horizontal overflow.
-2. **Scroll Choreography Parity:** Drives the exact reference scroll stops and confirms live visual progression across every dynamic section.
-3. **Interactivity & 60fps Runtime:** Smooth FPS, real interactive states, active WebGL draws (`draws > 0`, no shader recompiles on scroll).
+`verify.mjs` waits for the same settled frame timing as capture, checks 3 gates (visual/sizing/fonts/health, scroll choreography progression, and runtime FPS/WebGL draws), computes a 6-category scorecard (`structure`, `typography`, `visual`, `motion`, `runtimeHealth`, `performance`), and outputs up to 5 prioritised root-cause fixes.
 
-Iterate up to 2 targeted passes on any failing section, then reply in **4 short plain-English lines**:
-1. **Live Preview Link:** `http://127.0.0.1:5173/` (mention the bottom-right **Compare** pill for live Split-Wipe & 50% Onion-Skin against the original).
-2. **What's Interactive & Dynamic:** 1 sentence summarizing scroll animations, shaders, and controls.
-3. **Verification Summary:** Per-section match %, sizing/scroll gates, live FPS, and any honest differences.
-4. **Next Step:** Invite tweaks or clean production build (`npm run build`).
+Iterate up to 2 targeted passes on failing items, then reply in 4 short plain-English lines:
+1. **Live Preview:** `http://127.0.0.1:5173/` (mention the bottom-right **Compare** pill for Split-Wipe and 50% Onion-Skin).
+2. **Interactive & Dynamic:** 1 sentence covering scroll animations, shaders, and controls.
+3. **Verification:** 6-category scorecard summary, section match %, FPS, and any honest differences.
+4. **Next Step:** Offer tweaks or a production build (`npm run build`).

@@ -1,8 +1,8 @@
 #!/usr/bin/env node
-// Runtime prerequisite check for unmake-web v4.1 (by Pranav / @pranavk429).
+// Runtime prerequisite check for unmake-web v4.2 (by Pranav / @pranavk429).
 import { acquireBrowserContext, shutdownDaemon } from './lib/browser.mjs';
 
-console.log('unmake-web v4.1 doctor — by Pranav (@pranavk429)');
+console.log('unmake-web v4.2 doctor — by Pranav (@pranavk429)');
 console.log(`- Node.js: ${process.versions.node}`);
 
 for (const pkg of ['playwright-core', 'sharp', 'pixelmatch']) {

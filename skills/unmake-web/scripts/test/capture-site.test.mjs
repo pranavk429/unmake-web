@@ -346,7 +346,7 @@ test('capture-site v4.1 unwraps giant nested section wrappers, survives SPA DOM 
     await execFileAsync(process.execPath, [CAPTURE_SITE, fixture.url, '--allow-local', '--no-mobile', '--no-assets', '--out', outDir]);
 
     const site = JSON.parse(await readFile(join(outDir, 'site.json'), 'utf8'));
-    assert.equal(site.version, '4.1');
+    assert.ok(/^4\.\d+/.test(site.version), `expected v4.x version, got ${site.version}`);
 
     // 1. Recursive section unwrapping: all 4 nested <section>s inside #main-content must be unwrapped
     const secIds = site.sections.map((s) => s.selector);

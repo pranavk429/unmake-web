@@ -8,7 +8,7 @@ An agent skill for reverse-engineering live public websites into a working local
 
 <!-- Drag and drop your launch demo video here when editing on GitHub -->
 
-Give your coding agent a public URL. `unmake-web` inspects the live page in a warm local Chromium session, pulls local `.woff2` fonts, SVGs, images, shaders, and scroll storyboards, scaffolds a Vite + React + TypeScript + Tailwind app (or fits into an existing Next.js or Astro project), and drops in a dev-only Compare pill so you can check your build directly on top of the original.
+Give your coding agent a public URL. `unmake-web` inspects the live page in a warm local Chromium session, classifies its architecture (`layout-visual`, `scroll-choreography`, or `shared-stage`), pulls local `.woff2` fonts, SVGs, below-fold lazy images, shaders, and scroll storyboards, scaffolds a Vite + React + TypeScript + Tailwind app (or fits into an existing Next.js or Astro project), and mounts a dev-only Compare pill on top of the build.
 
 Everything runs locally with Node.js and Chromium. No API keys or external services.
 
@@ -16,13 +16,13 @@ Looking to reverse-engineer a single UI component, shader, or screen recording i
 
 ## What you can throw at it
 
-It works on regular landing pages and SaaS sites, and it's built to hold up on the dynamic sites where a single top-of-page screenshot falls apart:
+It handles regular landing pages and SaaS sites as well as complex dynamic pages where a single top-of-page screenshot breaks down:
 
-- Scroll-driven pages with pinned sticky tracks, Lenis smooth scrolling, GSAP ScrollTrigger timelines, and CSS scroll animations
-- Multi-section layouts with exact `.woff2` web fonts, custom editorial typography, and locked image/SVG proportions
-- Interactive components embedded on the page (hover/active/focus diffs, tabs, dropdowns, modals, magnetic effects)
-- WebGL and WebGPU shader sections with captured GLSL and uniform causality
-- Ultra-tall single-page apps with fixed overlays, 3D canvases, and lazy-loaded media
+- Static and editorial layouts with exact `.woff2` web fonts, phrase wrap targets, and locked image/SVG proportions (`layout-visual`)
+- Scroll-driven pages with pinned sticky tracks, Lenis smooth scrolling, GSAP ScrollTrigger timelines, and CSS scroll animations (`scroll-choreography`)
+- Persistent full-screen WebGL/WebGPU 3D stages layered behind scrolling chapters and floating HUDs (`shared-stage`)
+- Pages with opening intro animations or below-the-fold lazy-loaded images
+- Interactive components embedded on the page (hover/active/focus diffs, tabs, dropdowns, modals)
 
 ## Install
 
@@ -70,12 +70,12 @@ $unmake-web Reverse engineer https://example.com
 $unmake-web Rebuild https://example.com inside my existing Next.js project
 ```
 
-The workflow runs in four quick steps:
+The workflow runs in four steps:
 
-1. **Capture.** A warm local Chromium daemon scans the site in one pass (`~5-10s`), saving desktop and mobile screenshots, per-section plates, `.woff2` fonts, self-contained SVGs, computed DOM geometry, captured WebGL shaders, and 5-frame visual scroll storyboards for dynamic sections.
-2. **Scaffold.** `scaffold.mjs` sets up Vite + React + TypeScript + Tailwind (or preserves Next.js/Astro), copies local fonts and assets into `public/`, adds smooth scrolling when detected, and mounts a dev-only Compare overlay.
-3. **Build section by section.** The agent reads compact slices from `.wre/` and builds each section in order against its reference plate and scroll storyboard, using optional local GPU autotuning (`autotune.mjs`) for custom shader sections.
-4. **Verify and preview.** `verify.mjs` checks visual match, media/SVG sizing, font line wraps, scroll progression, console errors, and runtime FPS, then hands you a local preview URL with a bottom-right **Compare** pill for live 50% onion-skin and split-wipe overlay against the reference.
+1. **Capture.** A warm local Chromium daemon waits for the page to settle past intro animations (`~5-10s`), then saves desktop and mobile screenshots, per-section plates, `.woff2` fonts, self-contained SVGs, scroll-discovered lazy images, captured WebGL shaders, a unified scroll timeline, and 5-frame visual scroll storyboards.
+2. **Scaffold.** `scaffold.mjs` writes an adaptive architecture brief to `.wre/build-plan.json`, sets up Vite + React + TypeScript + Tailwind (or preserves Next.js/Astro), copies local fonts and assets into `public/`, emits a modal-safe `SmoothScroll.tsx` when inertia scrolling is detected, and mounts a dev-only Compare overlay.
+3. **Assemble.** Following the detected mode (`shared-stage` builds the persistent `<StageCanvas />` + master scroll driver first; `layout-visual` and `scroll-choreography` assemble section by section), the agent reads compact `<=80`-line slices from `.wre/` and optionally tunes shader parameters locally with `autotune.mjs`.
+4. **Verify and preview.** `verify.mjs` matches the settled frame timing, runs 3 parity gates, scores 6 categories (structure, typography, visual, motion, runtime health, performance), and returns up to 5 prioritised root-cause fixes before handing you the local preview URL with the bottom-right **Compare** pill.
 
 ## Caveats
 

@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// Fast Warm-Daemon 3-Gate Website Parity Verifier for unmake-web v4.1 (by Pranav / @pranavk429).
+// Fast Warm-Daemon 3-Gate Website Parity Verifier + 6-Category Scorecard & Root-Cause Diagnostics
+// for unmake-web v4.2 (by Pranav / @pranavk429).
 // Gate 1: Per-Section Perceptual Visual Match (OKLab+Sobel+IoU) + Explicit SVG/Img Size Drift +
 //         Phrase Line-Count Parity + 0 Console Errors + 0 External Hotlinks + 0px Horizontal Overflow
 // Gate 2: Scroll Choreography Parity (drives reference scroll stops & asserts live visual progression)
@@ -8,6 +9,7 @@ import { existsSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
+import { diagnoseBuild, waitForSettledFrame } from './lib/adaptive.mjs';
 import { acquireBrowserContext } from './lib/browser.mjs';
 import { fail, parseHttpUrl, readJson, round, writeJson } from './lib/common.mjs';
 import { comparePerceptual, renderComparisonStrip } from './lib/perceptual.mjs';
@@ -105,6 +107,12 @@ try {
     await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
   });
 
+  // State-synced intro settle wait matching reference captureTiming
+  const settleTiming = await waitForSettledFrame(page, {
+    minWaitMs: Math.min(1200, Math.max(0, (site.captureTiming?.settledAtMs || 0) - 200)),
+    maxWaitMs: 2200,
+  });
+
   // ─── GATE 1: VISUAL, MEDIA/SVG SIZING, PHRASE LINE-COUNT, OVERFLOW, HEALTH ───
   const isUltraTall = site.references?.desktopFullPage === false || (site.docHeight || 0) > 14000;
   const refDesktopPath = join(wreDir, site.references.desktop);
@@ -153,14 +161,37 @@ try {
     sectionScores.push({ index: sec.index, label: sec.label, ...cmp, comparisonPng: compFile });
   }
 
-  // Explicit SVG/Img size parity + Phrase line-count parity + Horizontal overflow check
-  const layoutAudit = await page.evaluate(({ refMedia, refPhrases }) => {
+  // Disambiguated SVG/Img size parity + Phrase line-count parity + docHeight + broken images + fonts + blank page audit
+  const harvestedFamilies = [...new Set((site.typography?.harvestedFonts || []).map((f) => f.family).filter(Boolean))];
+  const layoutAudit = await page.evaluate(({ refMedia, refPhrases, harvestedFamilies: harvFams }) => {
     const overflowPx = Math.max(0, Math.round(document.documentElement.scrollWidth - window.innerWidth));
+    const docHeight = Math.max(document.documentElement.scrollHeight, document.body?.scrollHeight || 0);
     const mediaSizeMismatches = [];
 
     for (const m of refMedia || []) {
-      const el = document.querySelector(m.selector);
-      if (!el) continue;
+      let matches = [];
+      try {
+        matches = [...document.querySelectorAll(m.selector)];
+      } catch {
+        continue;
+      }
+      if (matches.length === 0) continue;
+      let el = null;
+      if (matches.length === 1) {
+        el = matches[0];
+      } else {
+        const stem = m.srcStem ? String(m.srcStem).toLowerCase() : '';
+        const alt = m.alt ? String(m.alt).toLowerCase() : '';
+        const narrowed = matches.filter((cand) => {
+          const candSrc = String(cand.currentSrc || cand.getAttribute('src') || '').toLowerCase();
+          const candAlt = String(cand.getAttribute('alt') || cand.getAttribute('aria-label') || cand.id || '').trim().toLowerCase();
+          if (stem && candSrc.includes(stem)) return true;
+          if (alt && candAlt && candAlt === alt) return true;
+          return false;
+        });
+        if (narrowed.length === 1) el = narrowed[0];
+        else continue;
+      }
       const r = el.getBoundingClientRect();
       const wRatio = Math.max(r.width, m.width) / Math.max(1, Math.min(r.width, m.width));
       const hRatio = Math.max(r.height, m.height) / Math.max(1, Math.min(r.height, m.height));
@@ -176,7 +207,10 @@ try {
 
     const phraseMismatches = [];
     for (const p of (refPhrases || []).slice(0, 8)) {
-      const el = document.querySelector(p.selector);
+      let el = null;
+      try {
+        el = document.querySelector(p.selector);
+      } catch {}
       if (!el) continue;
       const range = document.createRange();
       range.selectNodeContents(el);
@@ -190,15 +224,76 @@ try {
         phraseMismatches.push({ selector: p.selector, expectedLines: p.lines, actualLines });
       }
     }
-    return { overflowPx, mediaSizeMismatches, phraseMismatches };
-  }, { refMedia: site.assets?.mediaSizes || [], refPhrases: site.typography?.phrases || [] });
+
+    let brokenImages = 0;
+    let visibleMediaCount = 0;
+    let hasVisibleCanvas = false;
+    for (const img of document.querySelectorAll('img')) {
+      const cs = getComputedStyle(img);
+      if (cs.display === 'none' || cs.visibility === 'hidden') continue;
+      if (img.complete && img.naturalWidth === 0) brokenImages++;
+      const r = img.getBoundingClientRect();
+      if (r.width >= 4 && r.height >= 4 && cs.opacity !== '0') visibleMediaCount++;
+    }
+    for (const el of document.querySelectorAll('svg, canvas')) {
+      const cs = getComputedStyle(el);
+      if (cs.display === 'none' || cs.visibility === 'hidden' || cs.opacity === '0') continue;
+      const r = el.getBoundingClientRect();
+      if (r.width >= 4 && r.height >= 4) {
+        visibleMediaCount++;
+        if (el.tagName.toLowerCase() === 'canvas') hasVisibleCanvas = true;
+      }
+    }
+
+    const loadedSet = new Set();
+    try {
+      for (const f of document.fonts || []) {
+        if (f.status === 'loaded') loadedSet.add(f.family.replace(/^['"]|['"]$/g, '').trim().toLowerCase());
+      }
+    } catch {}
+    const loadedFonts = [];
+    const missingFonts = [];
+    for (const fam of harvFams || []) {
+      if (loadedSet.has(fam.toLowerCase())) loadedFonts.push(fam);
+      else missingFonts.push(fam);
+    }
+
+    const visibleTextLen = (document.body?.innerText || '').trim().length;
+    const blankPageDetected = visibleTextLen === 0 && visibleMediaCount === 0;
+
+    return {
+      overflowPx,
+      docHeight,
+      mediaSizeMismatches,
+      phraseMismatches,
+      brokenImages,
+      loadedFonts,
+      missingFonts,
+      hasVisibleCanvas,
+      visibleTextLen,
+      blankPageDetected,
+    };
+  }, {
+    refMedia: site.assets?.mediaSizes || [],
+    refPhrases: site.typography?.phrases || [],
+    harvestedFamilies,
+  });
+
+  const expectedDocHeight = Number(site.docHeight) || 0;
+  const docHeightDeltaPx = expectedDocHeight > 0 ? layoutAudit.docHeight - expectedDocHeight : 0;
+  const docHeightDriftPct =
+    expectedDocHeight > 0 ? round((Math.abs(docHeightDeltaPx) / expectedDocHeight) * 100, 1) : 0;
 
   const avgSectionMatch =
-    sectionScores.length > 0
-      ? round(sectionScores.reduce((s, x) => s + x.matchScore, 0) / sectionScores.length, 1)
-      : fullDesktopCmp?.matchScore ?? 100;
+    layoutAudit.blankPageDetected
+      ? 0
+      : sectionScores.length > 0
+        ? round(sectionScores.reduce((s, x) => s + x.matchScore, 0) / sectionScores.length, 1)
+        : fullDesktopCmp?.matchScore ?? 100;
 
   const gate1Passed =
+    !layoutAudit.blankPageDetected &&
+    layoutAudit.brokenImages === 0 &&
     consoleErrors.length === 0 &&
     externalRequests.length === 0 &&
     layoutAudit.overflowPx <= 2 &&
@@ -262,60 +357,152 @@ try {
 
   const needsGpu = (site.gpu?.shaders?.length || 0) > 0;
   const gpuOk = !needsGpu || perfStats.gl.draws > 0;
+  const blankCanvasDetected = Boolean(
+    (needsGpu && perfStats.gl.draws === 0) ||
+      (layoutAudit.hasVisibleCanvas && settleTiming.blankDetected && !settleTiming.stable && layoutAudit.visibleTextLen === 0),
+  );
   // Headless Chromium throttles idle tabs to ~30Hz (33.3–34ms -> 29fps); allow >=24fps so healthy headless runs never false-fail
   const gate3Passed = perfStats.medianFps >= 24 && gpuOk;
 
-  const nextFixes = [];
-  if (consoleErrors.length) nextFixes.push(`Fix console/runtime error: ${consoleErrors[0]}`);
-  if (externalRequests.length) nextFixes.push(`Vendor external request locally: ${externalRequests[0]}`);
-  if (layoutAudit.overflowPx > 2) nextFixes.push(`Fix horizontal overflow (${layoutAudit.overflowPx}px)`);
-  for (const mm of layoutAudit.mediaSizeMismatches.slice(0, 2)) {
-    nextFixes.push(`Fix ${mm.tag} (${mm.selector}) size: expected ${mm.expected.width}x${mm.expected.height}px, got ${mm.actual.width}x${mm.actual.height}px`);
-  }
-  for (const sc of scrollChecks.filter((c) => !c.visualMotionDetected)) {
-    nextFixes.push(`Section #${sc.sectionIndex} (${sc.label}) appears static on scroll — wire scroll-linked animation per scroll-story-${pad2(sc.sectionIndex)}.png`);
-  }
-  if (!gpuOk) nextFixes.push('Reference uses WebGL shaders but rebuilt site recorded 0 WebGL draw calls.');
+  const gates = {
+    visualAndSizing: {
+      passed: gate1Passed,
+      avgSectionMatch,
+      fullDesktopMatch: fullDesktopCmp?.matchScore ?? null,
+      overflowPx: layoutAudit.overflowPx,
+      mediaSizeMismatches: layoutAudit.mediaSizeMismatches,
+      phraseMismatches: layoutAudit.phraseMismatches,
+      consoleErrors,
+      externalRequests,
+      sections: sectionScores,
+    },
+    scrollChoreography: {
+      passed: gate2Passed,
+      checks: scrollChecks,
+    },
+    interactivityAndPerf: {
+      passed: gate3Passed,
+      medianFps: perfStats.medianFps,
+      medianFrameMs: perfStats.medianFrameMs,
+      webglDraws: perfStats.gl.draws,
+      webglCompiles: perfStats.gl.compiles,
+    },
+  };
+
+  // Separated 6-category scorecard
+  const missingSections = sectionScores.filter((s) => s.missing).length;
+  const mediaDriftCount = layoutAudit.mediaSizeMismatches.length;
+  const phraseDriftCount = layoutAudit.phraseMismatches.length;
+  const dynamicChecked = scrollChecks.length;
+  const dynamicMoving = scrollChecks.filter((c) => c.visualMotionDetected).length;
+
+  const structureScore = Math.max(
+    0,
+    Math.min(
+      100,
+      Math.round(
+        100 -
+          missingSections * 25 -
+          (layoutAudit.overflowPx > 2 ? Math.min(25, 10 + layoutAudit.overflowPx / 20) : 0) -
+          mediaDriftCount * 15 -
+          (targetSection === null && docHeightDriftPct > 5 ? Math.min(30, docHeightDriftPct) : 0),
+      ),
+    ),
+  );
+  const typographyScore = Math.max(
+    0,
+    Math.min(100, Math.round(100 - layoutAudit.missingFonts.length * 25 - phraseDriftCount * 15)),
+  );
+  const motionScore = dynamicChecked === 0 ? 100 : round((dynamicMoving / dynamicChecked) * 100, 1);
+  const runtimeHealthScore = layoutAudit.blankPageDetected
+    ? 0
+    : Math.max(
+        0,
+        Math.min(100, 100 - consoleErrors.length * 30 - externalRequests.length * 25 - layoutAudit.brokenImages * 20),
+      );
+  const fpsScore =
+    perfStats.medianFps >= 50
+      ? 100
+      : perfStats.medianFps >= 24
+        ? Math.round(70 + ((perfStats.medianFps - 24) / 26) * 30)
+        : Math.max(0, Math.round((perfStats.medianFps / 24) * 65));
+  const performanceScore = gpuOk ? fpsScore : Math.min(fpsScore, 30);
+
+  const scorecard = {
+    structure: {
+      score: structureScore,
+      docHeightExpected: expectedDocHeight,
+      docHeightActual: layoutAudit.docHeight,
+      docHeightDeltaPx,
+      docHeightDriftPct,
+      overflowPx: layoutAudit.overflowPx,
+      missingSections,
+      mediaDriftCount,
+    },
+    typography: {
+      score: typographyScore,
+      loadedFonts: layoutAudit.loadedFonts,
+      missingFonts: layoutAudit.missingFonts,
+      phraseDriftCount,
+    },
+    visual: {
+      score: avgSectionMatch,
+      fullDesktopMatch: fullDesktopCmp?.matchScore ?? null,
+    },
+    motion: {
+      score: motionScore,
+      dynamicChecked,
+      dynamicMoving,
+    },
+    runtimeHealth: {
+      score: runtimeHealthScore,
+      consoleErrors: consoleErrors.length,
+      externalRequests: externalRequests.length,
+      brokenImages: layoutAudit.brokenImages,
+    },
+    performance: {
+      score: performanceScore,
+      medianFps: perfStats.medianFps,
+      medianFrameMs: perfStats.medianFrameMs,
+      webglDraws: perfStats.gl.draws,
+      webglCompiles: perfStats.gl.compiles,
+    },
+  };
+
+  const { diagnostics, nextFixes } = diagnoseBuild({
+    site,
+    scorecard,
+    gates,
+    docHeight: layoutAudit.docHeight,
+    brokenImages: layoutAudit.brokenImages,
+    unloadedFonts: layoutAudit.missingFonts,
+    blankCanvasDetected,
+    blankPageDetected: layoutAudit.blankPageDetected,
+  });
 
   const allPassed = gate1Passed && gate2Passed && gate3Passed;
   const verdict = allPassed ? 'READY' : 'NOT READY';
 
   const report = {
-    version: '4.1',
+    version: '4.2',
     verdict,
     sectionFilter: targetSection,
     verifiedAt: new Date().toISOString(),
     buildUrl: buildUrl.href,
-    gates: {
-      visualAndSizing: {
-        passed: gate1Passed,
-        avgSectionMatch,
-        fullDesktopMatch: fullDesktopCmp?.matchScore ?? null,
-        overflowPx: layoutAudit.overflowPx,
-        mediaSizeMismatches: layoutAudit.mediaSizeMismatches,
-        phraseMismatches: layoutAudit.phraseMismatches,
-        consoleErrors,
-        externalRequests,
-        sections: sectionScores,
-      },
-      scrollChoreography: {
-        passed: gate2Passed,
-        checks: scrollChecks,
-      },
-      interactivityAndPerf: {
-        passed: gate3Passed,
-        medianFps: perfStats.medianFps,
-        medianFrameMs: perfStats.medianFrameMs,
-        webglDraws: perfStats.gl.draws,
-        webglCompiles: perfStats.gl.compiles,
-      },
+    settleTiming: {
+      settledAtMs: settleTiming.settledAtMs,
+      stable: settleTiming.stable,
+      blankDetected: settleTiming.blankDetected,
     },
-    nextFixes: nextFixes.slice(0, 6),
+    gates,
+    scorecard,
+    diagnostics,
+    nextFixes,
   };
 
   await writeJson(join(outDir, 'report.json'), report);
   console.log(
-    `VERDICT: ${verdict} | match=${avgSectionMatch}% | sizingMismatches=${layoutAudit.mediaSizeMismatches.length} | scrollGate=${gate2Passed} | ${perfStats.medianFps} fps`,
+    `VERDICT: ${verdict} | visual=${avgSectionMatch}% | struct=${structureScore} typo=${typographyScore} motion=${motionScore} health=${runtimeHealthScore} perf=${performanceScore} (${perfStats.medianFps} fps)`,
   );
   for (const f of report.nextFixes) console.log(`  - ${f}`);
   if (values.strict && verdict !== 'READY') process.exit(1);

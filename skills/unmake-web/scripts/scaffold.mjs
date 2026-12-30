@@ -1,18 +1,19 @@
 #!/usr/bin/env node
-// Deterministic Zero-Token Project Bootstrapper for unmake-web v4.1 (by Pranav / @pranavk429).
+// Deterministic Zero-Token Project Bootstrapper for unmake-web v4.2 (by Pranav / @pranavk429).
 // Defaults to Vite + React + TypeScript + Tailwind (preserves existing Next.js/Astro/Vite projects).
-// Vendors exact .woff2 fonts, self-contained SVGs, images, textures, emits SmoothScroll.tsx &
+// Vendors exact .woff2 fonts, self-contained SVGs, images, textures, emits modal-safe SmoothScroll.tsx &
 // dev-only DevCompareOverlay.tsx (?compare=1 live Split-Wipe / 50% Onion-Skin / 60fps pill),
-// and writes .wre/build-plan.json for bounded-context section-by-section assembly.
+// and writes .wre/build-plan.json with Clean-Room Architecture strategy for bounded-context assembly.
 import { existsSync } from 'node:fs';
 import { copyFile, cp, mkdir, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
+import { classifyArchitecture } from './lib/adaptive.mjs';
 import { fail, readJson, writeJson } from './lib/common.mjs';
 
 const HELP = `Usage: node scaffold.mjs [options]
 
-Zero-token bootstrapper for unmake-web v4.0:
+Zero-token bootstrapper for unmake-web v4.2:
   - Vendors captured fonts, self-contained SVGs, images, and textures into <out>/public/
   - Copies src/styles/fonts.css and src/styles/tokens.css
   - Bootstraps a clean Vite + React + TS + Tailwind starter if <out>/package.json does not exist
@@ -111,6 +112,16 @@ export function SmoothScroll({ lerp = 0.1, children }: { lerp?: number; children
     };
     const onWheel = (e: WheelEvent) => {
       if (e.ctrlKey || e.defaultPrevented) return;
+      let el = e.target instanceof Element ? e.target : null;
+      while (el && el !== document.body && el !== document.documentElement) {
+        const oy = getComputedStyle(el).overflowY;
+        if ((oy === 'auto' || oy === 'scroll' || oy === 'overlay') && el.scrollHeight > el.clientHeight + 1) {
+          const canScrollUp = e.deltaY < 0 && el.scrollTop > 0;
+          const canScrollDown = e.deltaY > 0 && el.scrollTop + el.clientHeight < el.scrollHeight - 1;
+          if (canScrollUp || canScrollDown) return;
+        }
+        el = el.parentElement;
+      }
       e.preventDefault();
       if (!active) {
         currentY = window.scrollY;
@@ -149,7 +160,7 @@ const IS_FULL_PAGE = ${isFullPageRef};
 const SECTION_PLATES: { index: number; label: string; src: string }[] = ${JSON.stringify(sectionPlates)};
 
 /**
- * Dev-only floating Compare Pill for unmake-web v4.1.
+ * Dev-only floating Compare Pill for unmake-web v4.2.
  * Enable via ?compare=1 or click the unobtrusive bottom-right pill to toggle
  * Scroll-Synced 50% Onion-Skin or Split-Wipe against the original reference screenshot.
  * Automatically renders nothing in production builds.
@@ -349,12 +360,20 @@ if (!hasHostProject) {
 }
 
 // 5. Write .wre/build-plan.json for bounded-context section-by-section assembly
+const arch = site.architecture || classifyArchitecture(site);
 const dynamicByIdx = new Map((site.scroll?.dynamicSections || []).map((d) => [d.sectionIndex, d]));
 const buildPlan = {
-  version: '4.1',
+  version: '4.2',
   sourceUrl: site.sourceUrl,
   title: site.title,
   stack: hasHostProject ? 'host-preserved' : 'vite-react-ts-tailwind',
+  architecture: {
+    strategy: arch.strategy,
+    stageFirst: arch.stageFirst,
+    independentSectionRebuild: arch.independentSectionRebuild,
+    guidance: arch.guidance,
+    risks: arch.risks,
+  },
   hasSmoothScroll: Boolean(site.scroll?.hasLenis),
   fontsCss: 'src/styles/fonts.css',
   tokensCss: 'src/styles/tokens.css',

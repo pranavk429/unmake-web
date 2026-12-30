@@ -2,6 +2,17 @@
 
 All notable changes to `unmake-web` are documented here.
 
+## [4.2.0] — 2026-12-30
+
+### Clean-Room Adaptive Engine
+
+- **Adaptive architecture classification (`lib/adaptive.mjs`):** Classifies captured pages into `layout-visual`, `scroll-choreography`, or `shared-stage` (`stageFirst: true`) with explicit risk flags and build guidance written into `site.json`, `.wre/build-plan.json`, and `inspect.mjs plan`.
+- **Settled-frame capture and verification:** Added `waitForSettledFrame()` so `capture-site.mjs` waits past opening preloaders or black fades before snapping visuals and `verify.mjs` synchronises against the same `captureTiming.settledAtMs`.
+- **Scroll-synced lazy-image discovery & disambiguated media selectors:** Discovers and downloads below-the-fold lazy images during the scroll sweep (`assets.lazyImagesDiscovered`, bounded concurrency pool) and generates `:nth-of-type()` disambiguated selectors to eliminate false-positive media size drift on sibling wrappers.
+- **Unified scroll timeline & modal-safe smooth scroll:** Synthesises ordered scroll `%` bands with tracks, scroll uniforms, and persistent canvas status (`inspect.mjs scroll`), and guards inner scrollable containers inside `SmoothScroll.tsx`.
+- **6-category scorecard & root-cause diagnostics:** Extended `verify.mjs` and `inspect.mjs diff` with separate `structure`, `typography`, `visual`, `motion`, `runtimeHealth`, and `performance` scores plus up to 5 prioritised root-cause fixes (`diagnoseBuild()`).
+- **Automated v4.2 test suite:** Added `adaptive-v42.test.mjs` covering unit tests for architecture classification, scroll timeline synthesis, diagnostics, and an end-to-end local server integration test.
+
 ## [4.1.0] — 2026-12-29
 
 ### Universal Complex-Scroll & SPA Resilience

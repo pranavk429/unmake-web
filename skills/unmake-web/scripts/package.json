@@ -1,9 +1,9 @@
 {
   "name": "unmake-web-scripts",
-  "version": "4.1.0",
+  "version": "4.2.0",
   "private": true,
   "type": "module",
-  "description": "Single-pass warm-daemon capture, 4-sensor scroll choreography, geometry-locked DOM/SVG extraction, zero-token Vite bootstrapper, and 3-gate perceptual verifier for unmake-web v4.1.",
+  "description": "Single-pass warm-daemon capture, Clean-Room Adaptive Engine, 4-sensor scroll choreography, geometry-locked DOM/SVG extraction, zero-token Vite bootstrapper, and 6-category verifier for unmake-web v4.2.",
   "author": "Pranav (@pranavk429)",
   "license": "MIT",
   "engines": {
@@ -16,7 +16,7 @@
     "verify": "node verify.mjs",
     "autotune": "node autotune.mjs",
     "inspect": "node inspect.mjs",
-    "test": "node --test test/core-and-geometry.test.mjs test/capture-site.test.mjs test/scaffold-and-verify.test.mjs"
+    "test": "node --test test/core-and-geometry.test.mjs test/capture-site.test.mjs test/scaffold-and-verify.test.mjs test/adaptive-v42.test.mjs"
   },
   "dependencies": {
     "pixelmatch": "^7.1.0",

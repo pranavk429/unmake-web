@@ -1,6 +1,6 @@
 {
   "name": "unmake-web",
-  "version": "4.1.0",
+  "version": "4.2.0",
   "private": true,
   "type": "module",
   "description": "Agent skill for reverse-engineering live websites — scroll choreography, exact fonts, SVGs, interactive UI, and WebGL shaders — into a local web app.",
@@ -20,6 +20,7 @@
     "test:core": "node --test skills/unmake-web/scripts/test/core-and-geometry.test.mjs",
     "test:capture": "node --test skills/unmake-web/scripts/test/capture-site.test.mjs",
     "test:pipeline": "node --test skills/unmake-web/scripts/test/scaffold-and-verify.test.mjs",
-    "test": "npm run validate:skill && npm run test:core && npm run test:capture && npm run test:pipeline"
+    "test:adaptive": "node --test skills/unmake-web/scripts/test/adaptive-v42.test.mjs",
+    "test": "npm run validate:skill && npm run test:core && npm run test:capture && npm run test:pipeline && npm run test:adaptive"
   }
 }
